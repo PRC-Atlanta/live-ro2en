@@ -606,6 +606,19 @@ class VoiceMixin:
         self._voice_peak = {lang: int(st.get("listeners") or 0)          # who is listening already
                             for lang, st in (self._voice_status.get("langs") or {}).items()}
 
+    def set_voice(self, on: bool) -> tuple[int, dict]:
+        """Live Voice on or off, now (Live Remote's Voice key): the same switch as Settings → Live Voice.
+        On needs the voice model on this Mac: without it the switch stays off and says why."""
+        if not isinstance(on, bool):
+            return 400, {"error": "bad_request", "detail": "on must be true or false"}
+        if on and not self.voice_model_ready():
+            return 409, {"error": "no_model",
+                         "detail": "Download the voice in Settings → Live Voice on the captions Mac first."}
+        code, body = self.put_settings({"values": {"voice.enabled": on}}, by_hand=False)
+        if code != 200:
+            return code, body
+        return 200, self.state()
+
     def _voice_settings_changed(self, changed: dict):
         keys = [k for k in changed if k.startswith("voice.")]
         if not keys:

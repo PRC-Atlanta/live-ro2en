@@ -14,6 +14,7 @@ final class HotKeys {
         "song":    Key(id: 5, code: UInt32(kVK_ANSI_S), letter: "S"),
         "names":   Key(id: 6, code: UInt32(kVK_ANSI_N), letter: "N"),
         "engine":  Key(id: 7, code: UInt32(kVK_ANSI_A), letter: "A"),
+        "voice":   Key(id: 8, code: UInt32(kVK_ANSI_V), letter: "V"),
     ]
 
     enum Modifiers: String, CaseIterable {

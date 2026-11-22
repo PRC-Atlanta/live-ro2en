@@ -299,7 +299,6 @@ final class RemoteClient: NSObject, URLSessionWebSocketDelegate {
         case 401: return "Wrong PIN"
         case 404: return "Live Remote is off on the captions Mac"
         case 403: return "The captions Mac refused this address"
-        case 409: return "There is no caption to remove"
         case 429: return "Too many wrong PINs: try again in a minute"
         case 0: return err?.localizedDescription ?? "Can't reach the captions Mac"
         default:
