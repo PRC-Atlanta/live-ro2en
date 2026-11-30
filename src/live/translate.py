@@ -220,6 +220,22 @@ def verse_ahead(tr, texts: list[str], src: str = "ro", tgt: str = "en") -> bool:
     return False
 
 
+def drop_repeat(prev: str, caption: str, min_words: int = 3) -> str:
+    """`caption` without its first words when they repeat the last words of `prev` (3 or more, case and
+    punctuation ignored): a verse caption that starts with what the previous caption just said."""
+    pw = [re.sub(r"\W", "", w.lower()) for w in prev.split()]
+    cw = caption.split()
+    ck = [re.sub(r"\W", "", w.lower()) for w in cw]
+    best = 0
+    for k in range(min(len(pw), len(cw) - 1), min_words - 1, -1):
+        if pw[-k:] == ck[:k]:
+            best = k
+            break
+    if not best:
+        return caption
+    return " ".join(cw[best:]).lstrip(" ,;:.-–—")
+
+
 def around_verse(around: str, caption: str) -> str:
     """The speaker's words next to a captioned verse, translated, unless they say the verse again:
     on 2026-11-08 "Do not be anxious about anything, In nothing be anxious" (Phil 4:6), "we were
@@ -492,7 +508,7 @@ class NLLBTranslator:
         outs = [self.tok.decode(self.tok.convert_tokens_to_ids(r.hypotheses[0][1:]), skip_special_tokens=True).strip()
                 for r in res]
         if tgt == "ro":
-            outs = [nllb_ro_fix(t, o) for t, o in zip(sents, outs)]
+            outs = [en_ro_glossary(t, nllb_ro_fix(t, o)) for t, o in zip(sents, outs)]
         out = " ".join(o for o in outs if o)
         if tgt == "ro" and _AMEN_EN.search(text):
             out = _AMEN_RO_WRONG.sub("Amin", out)
@@ -506,11 +522,63 @@ _STUTTER = re.compile(r"\b(\w+(?:'\w+)?)(?:\s+\1\b)+", re.I)
 _PREFIX_STUTTER = re.compile(r"\b(the|a|an|my|our|your|his|her|their)\s+(\w{3,})\s+\1\s+(\2\w+)", re.I)
 
 
+# idea 13 (2026-11-29, English sermon by NLLB): the English → Romanian glossary pass. Off with
+# live.glossary_en_ro: false (the pipeline sets this flag).
+EN_RO_GLOSSARY = True
+# a line to the media team, not to the congregation: "next slide, please" was captioned 4 times
+# bench 2026-11-29: "Go next slide, please." / "So let's go next slide." left «Du-te!», «Așa că hai să mergem.»:
+# the "go" with no "to" and a leading "so / okay" belong to the stage direction too
+_STAGE = re.compile(r"(?:\b(?:(?:and|so|okay|ok)\s*,?\s+)?(?:(?:can|could)\s+(?:we|you)\s+|let's\s+|please\s+)?"
+                    r"(?:go\s+(?:on\s+)?(?:to\s+)?|move\s+to\s+|have\s+|give\s+me\s+)?(?:the\s+)?next\s+slide"
+                    r"(?:\s*,?\s*please)?\b[.!?,]?\s*)", re.I)
+# "used to + verb" came out «am folosit pentru a gândi», «am fost de a face»: said as "was / were
+# accustomed to", which NLLB writes «eram obișnuit să …», then «obișnuiam să …» (_USED_RO)
+_USED_TO = re.compile(r"\b(I|he|she|it|we|you|they)\s+used\s+to\s+(?!(?:the|a|an|it|this|that|these|those|my|our|your|"
+                      r"his|her|their|me|him|us|them|so|and|or|but)\b)([a-z]+)\b", re.I)
+_WAS = {"i": "was", "he": "was", "she": "was", "it": "was", "we": "were", "you": "were", "they": "were"}
+
+
+def _used_to(m: re.Match) -> str:
+    subj, verb = m.group(1), m.group(2)
+    if verb.lower() == "be":
+        return f"{subj} {_WAS[subj.lower()]} before"            # "the way we used to be" → «cum eram înainte»
+    return f"{subj} {_WAS[subj.lower()]} accustomed to {verb}"
+
+
+def _homophone_pair(a: str, b: str) -> bool:
+    """"depth death": the speaker's word said again as another near word (one or two letters other,
+    the same length, start and end), which NLLB translated as both («profunzimea teologică a morții»)."""
+    a, b = a.lower(), b.lower()
+    if a == b or len(a) != len(b) or len(a) < 4 or a[:2] != b[:2] or a[-2:] != b[-2:]:
+        return False
+    return sum(x != y for x, y in zip(a, b)) <= 2
+
+
+def _drop_homophones(text: str) -> str:
+    """The second word of a near-homophone pair goes: "theological depth death" → "theological depth"."""
+    words = list(re.finditer(r"[A-Za-z]+", text))
+    drop = [b for a, b in zip(words, words[1:]) if text[a.end():b.start()].isspace() and _homophone_pair(a.group(0), b.group(0))]
+    for m in reversed(drop):
+        text = text[:m.start()].rstrip() + text[m.end():]
+    return text
+
+
+def stage_directions(text: str) -> str:
+    """The English without lines to the media team ("next slide, please")."""
+    t = re.sub(r"\s{2,}", " ", _STAGE.sub(" ", text)).strip()
+    return re.sub(r"^[\s.,!?;:]+", "", t)
+
+
 def prep_en(text: str) -> str:
     """English for NLLB without the speaker's fillers and stutters, which it translated: "Um" kept,
     "And I and I booked" → «Și eu și cu mine», "The blue the blueprint" → «Albastrul, planul»
-    (2026-11-08)."""
+    (2026-11-08). With the glossary pass (idea 13): no "next slide, please", no near-homophone said
+    again ("depth death"), "used to + verb" said so that NLLB writes «obișnuiam să»."""
     t = _FILLERS_EN.sub("", text)
+    if EN_RO_GLOSSARY:
+        t = stage_directions(t)
+        t = _drop_homophones(t)
+        t = _USED_TO.sub(_used_to, t)
     t = _PREFIX_STUTTER.sub(lambda m: f"{m.group(1)} {m.group(3)}", t)
     for _ in range(2):
         t = _STUTTER.sub(lambda m: m.group(0) if m.group(1).lower() in ("that", "had", "is") else m.group(1), t)
@@ -550,6 +618,48 @@ _SHE_EN = re.compile(r"\b(she|her|herself|woman|wife|mother|sister|daughter|girl
 _ASCII_RO = {"si": "și", "ierti": "ierți", "vorbesti": "vorbești", "esti": "ești", "stii": "știi",
              "inteles": "înțeles", "fractiune": "fracțiune", "lipsiti": "lipsiți", "sa": "să", "ca sa": "ca să"}
 _ASCII_RE = re.compile(r"\b(" + "|".join(sorted(map(re.escape, _ASCII_RO), key=len, reverse=True)) + r")\b")
+
+
+# idea 13: Romanian house style after NLLB, by what the English said
+_USED_RO = [(re.compile(r"\beram\s+obișnui(?:t|tă|ți|te)\s+(să|cu)\b", re.I), r"obișnuiam \1"),
+            (re.compile(r"\bera\s+obișnui(?:t|tă)\s+(să|cu)\b", re.I), r"obișnuia \1"),
+            (re.compile(r"\berai\s+obișnui(?:t|tă)\s+(să|cu)\b", re.I), r"obișnuiai \1"),
+            (re.compile(r"\berați\s+obișnui(?:ți|te)\s+(să|cu)\b", re.I), r"obișnuiați \1"),
+            (re.compile(r"\berau\s+obișnui(?:ți|te)\s+(să|cu)\b", re.I), r"obișnuiau \1")]
+_CRACIUN = re.compile(r"\b(?:(lui)\s+)?Crăciun(ului|ul)?\b")
+_HEBREWS_RO = [(re.compile(r"\b(?:scrisoarea|scrisorile|epistola|epistolele|cartea|cărții)\s+(?:către\s+)?(?:evreilor|evrei|ebraică|ebraice)\b", re.I),
+                "Epistola către Evrei"),
+               (re.compile(r"\bebraic[ăa]\b|\bebraice\b|\bevreilor\b", re.I), "Evrei")]
+_SIR_EN = re.compile(r"\b(?:sir|mister|mr|gentlem[ae]n|madam|ma'am)\b", re.I)
+
+
+def _cap_like(word: str, new: str) -> str:
+    return new[:1].upper() + new[1:] if word[:1].isupper() else new
+
+
+def en_ro_glossary(src: str, out: str) -> str:
+    """English → Romanian fixes after NLLB (idea 13, 2026-11-29): "Christ('s)" is Hristos, never
+    Crăciun («Sângele Crăciunului»); Cristos → Hristos (house style); the book Hebrews is Evrei /
+    Epistola către Evrei, never «ebraică»; «eram obișnuit să» → «obișnuiam să»; a «domnule» the
+    English has no "sir" for goes ("Thank you." → «Mulțumesc, domnule.», idea 11)."""
+    if not EN_RO_GLOSSARY or not out:
+        return out
+    o = fix_cedilla(out)
+    if re.search(r"\bChrist(?:'s|’s)?\b", src) and not re.search(r"\bChristmas\b", src, re.I):
+        o = _CRACIUN.sub(lambda m: ("Lui Hristos" if m.group(1) == "Lui" or m.start() == 0 else "lui Hristos")
+                         if (m.group(2) == "ului" or m.group(1)) else "Hristos", o)
+    o = re.sub(r"\bCristos(ul|ului)?\b", lambda m: "Hristos" + (m.group(1) or ""), o)
+    if re.search(r"\bHebrews\b", src) and not re.search(r"\bHebrew\b(?!s)", src):
+        for pat, rep in _HEBREWS_RO:
+            o = pat.sub(lambda m, rep=rep: _cap_like(m.group(0), rep) if rep.startswith("E") else rep, o)
+        if re.search(r"(?<!\bthe )\bHebrews\b", src, re.I):      # the book, not "the Hebrews" (the people)
+            o = re.sub(r"\b(?:ebreii|ebreilor|ebrei|evreii)\b", "Evrei", o, flags=re.I)   # "understand Hebrews" → «ebreii»
+    for pat, rep in _USED_RO:
+        o = pat.sub(lambda m, rep=rep: _cap_like(m.group(0), m.expand(rep)), o)
+    if not _SIR_EN.search(src):
+        o = re.sub(r"\s*,\s*domnule\b|\bdomnule\s*,\s*", "", o)
+        o = re.sub(r"\s+([.!?])", r"\1", o)
+    return o
 
 
 def nllb_ro_fix(src: str, out: str) -> str:

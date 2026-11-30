@@ -23,7 +23,18 @@ from __future__ import annotations
 
 import re
 
-from segmenter import _CONJ
+from segmenter import _CONJ, DANGLING, NEGATION_END
+from textnorm import fold_diacritics
+
+# idea 38 (2026-11-29): the conjunctions a capped sentence may be cut before even with no comma
+# («…mulțumire | și închinarea noastră…»); «că» / «pentru că» too. Never after a word the next one
+# completes (DANGLING, a negation, idea 35's open ends).
+CUT_CONJ = {"și", "dar", "căci", "că", "iar", "însă", "and", "but", "because", "so"}
+_MONTHS_EN = ("january", "february", "march", "april", "may", "june", "july", "august", "september",
+              "october", "november", "december")
+_DATE_END = re.compile(r"\b(?:" + "|".join(_MONTHS_EN) + r")\s+\d{1,2}\W*$", re.I)
+_DAY_TAIL = re.compile(r"^\d{1,2}(?:st|nd|rd|th)\b", re.I)
+_NAME_LINK = {"si", "și", "and", "familia", "familiei", "fratele", "sora", "frate", "sor"}
 
 HARD = re.compile(r"[.!?…]+[\"»”]?$")
 ENDS = ("end", "quiet", "gap", "flush")      # why a unit was closed at a real end (not cut by the cap)
@@ -35,10 +46,65 @@ def piece_words(ev: dict, key: str = "ro") -> list[str]:
 
 def sentence_text(text: str) -> str:
     """The words without the recogniser's piece-end full stops inside a sentence (a full stop
-    followed by a lower-case word); «...» and the last word's stop stay."""
+    followed by a lower-case word); «...» and the last word's stop stay. A day split at a piece end
+    is one number again: "December 1." | "4th" → "December 14th" (idea 25, 2026-11-29)."""
     ws = text.split()
-    return " ".join(re.sub(r"\.$", "", a) if a.endswith(".") and not a.endswith("..") and b[:1].islower()
-                    else a for a, b in zip(ws, ws[1:] + ["X"]))
+    out = []
+    i = 0
+    while i < len(ws):
+        a = ws[i]
+        b = ws[i + 1] if i + 1 < len(ws) else "X"
+        prev = ws[i - 1] if i else ""
+        if re.fullmatch(r"\d\.?", a) and _DAY_TAIL.match(b) and prev.lower().strip(",") in _MONTHS_EN:
+            out.append(a.rstrip(".") + b)            # "1." + "4th," → "14th,"
+            i += 2
+            continue
+        if a.endswith(".") and not a.endswith("..") and b[:1].islower():
+            a = re.sub(r"\.$", "", a)
+        out.append(a)
+        i += 1
+    return " ".join(out)
+
+
+def date_open(text: str) -> bool:
+    """English that ends on a month and a day of one or two digits ("…are December 1."): the day may
+    go on in the next piece ("4th"), so the sentence waits for it (idea 25)."""
+    return bool(_DATE_END.search(text.strip()))
+
+
+def _fold(w: str) -> str:
+    return fold_diacritics(re.sub(r"[^\w-]", "", w).lower())
+
+
+def ends_in_names(text: str, names) -> bool:
+    """The text stops inside a run of today's names (idea 2, 2026-11-29: three couples «familia
+    <Surname> <Husband> și <Wife>, …» cut across pieces and grouped wrongly): its last word is one
+    of `names` (folded words) and the word before it is a name too, «și», «familia», «fratele»."""
+    if not names:
+        return False
+    ws = [w for w in (_fold(x) for x in text.split()) if w]
+    return len(ws) >= 2 and ws[-1] in names and (ws[-2] in names or ws[-2] in _NAME_LINK)
+
+
+def held_word(words: list[str]) -> bool:
+    """A head that must not end here (idea 38's cut): on a word the next one completes (din, de, să,
+    a negation) or on an open end of idea 35."""
+    if not words:
+        return True
+    last = _fold(words[-1])
+    if last in {_fold(w) for w in DANGLING} or last in NEGATION_END:
+        return True
+    global _open_end
+    if _open_end is None:
+        try:
+            from pipeline import open_end as _oe   # noqa: PLC0415 - pipeline imports this module
+        except ImportError:                        # imported on its own (scripts)
+            _oe = False
+        _open_end = _oe
+    return bool(_open_end) and _open_end(" ".join(words))
+
+
+_open_end = None
 
 
 def _starts_sentence(word: str) -> bool:
@@ -78,8 +144,12 @@ class SentenceCutter:
     piece) and why it closed: "end" (the next word starts a sentence), "cap", "gap", or whatever the
     caller passes to `flush` ("quiet", "wait", "flush")."""
 
-    def __init__(self, cap_s: float = 12.0, gap_s: float = 2.5, min_words: int = 3, key: str = "ro"):
+    def __init__(self, cap_s: float = 12.0, gap_s: float = 2.5, min_words: int = 3, key: str = "ro",
+                 cap_words: int = 0, names=frozenset(), hold_open: bool = True):
         self.cap_s, self.gap_s, self.min_words = cap_s, gap_s, min_words
+        self.cap_words = cap_words          # idea 38: a sentence of more words is cut too (0 = no word cap)
+        self.names = names                  # today's names, folded: a run of them is not cut at its full stops
+        self.hold_open = hold_open          # never cut the cap after a word the next one completes
         self.key = key                      # the transcript cut by: "ro", or "multi" for an English speaker
         self.evs: list[dict] = []
         self._splits = 0
@@ -128,25 +198,42 @@ class SentenceCutter:
         if not ws:
             return None
         t0 = ws[0][3]
-        cap = next((m for m, x in enumerate(ws) if x[3] - t0 >= self.cap_s), None)
+        cap = next((m for m, x in enumerate(ws) if x[3] - t0 >= self.cap_s
+                    or (self.cap_words and m >= self.cap_words)), None)
         for j in range(len(ws) - 1):
             if cap is not None and j > cap:
                 break
-            if j + 1 >= self.min_words and HARD.search(ws[j][2]) and _starts_sentence(ws[j + 1][2]):
+            if j + 1 >= self.min_words and HARD.search(ws[j][2]) and _starts_sentence(ws[j + 1][2]) \
+                    and not self._joined(ws[j][2], ws[j + 1][2], ws[j - 1][2] if j else ""):
                 return self._cut_after(ws, j, "end")
         if cap is None or (cap == len(ws) - 1 and HARD.search(ws[cap][2])):
             return None                     # under the cap, or the cap fell on a possible end: wait for the next word
-        # best point by rank: a comma before a conjunction 3, a pause (piece end) 2, any comma 1
+        # best point by rank: a comma before a conjunction 3, a pause (piece end) before one 2.5, a pause
+        # 2, a conjunction with no comma or pause 1.5 (idea 38), any comma 1; never after a held word
         best, rank = None, 0
         for i in range(cap - 1, self.min_words - 2, -1):
             r = 0
+            nxt = ws[i + 1][2].lower().strip(",.;:")
+            conj = nxt in CUT_CONJ or (nxt == "pentru" and i + 2 < len(ws) and ws[i + 2][2].lower().strip(",.;:") == "că")
             if ws[i][2].endswith((",", ";", ":")):
-                r = 3 if ws[i + 1][2].lower().strip(",.;:") in _CONJ else 1
+                r = 3 if nxt in _CONJ else 1
             elif ws[i][0] != ws[i + 1][0]:
-                r = 2
-            if r > rank:
+                r = 2.5 if conj else 2
+            elif conj:
+                r = 1.5
+            if r > rank and not (self.hold_open and held_word([x[2] for x in ws[:i + 1]])):
                 best, rank = i, r
         return self._cut_after(ws, best if best is not None else cap, "cap")
+
+    def _joined(self, a: str, b: str, before: str) -> bool:
+        """A full stop the next word does not start a sentence after: inside a run of today's names
+        («… Pop Ion. | Maria …», idea 2) or a day split in two («December 1.» | «4th», idea 25)."""
+        if _DAY_TAIL.match(b) and before.lower().strip(",") in _MONTHS_EN and re.fullmatch(r"\d\.", a):
+            return True
+        if self.names:
+            fa, fb = _fold(a), _fold(b)
+            return fa in self.names and (fb in self.names or fb in _NAME_LINK)
+        return False
 
     def _cut_after(self, ws, j: int, why: str) -> tuple[list[dict], str]:
         k, i = ws[j][0], ws[j][1]

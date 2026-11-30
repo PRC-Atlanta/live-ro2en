@@ -19,6 +19,8 @@ import guards
 import names as namelist
 import overlap
 import paths
+import phrase_repair
+import scripture
 import sentences
 import song
 import translate
@@ -69,6 +71,11 @@ SAY_END = frozenset(fold_diacritics(w) for w in
                     "învață învăța învățăm spune spunea zice zicea arată arăta cere cerea poruncește".split())
 _OBJECT_CLITIC = frozenset(fold_diacritics(w) for w in "îl il l o îi ii i le ne vă va te mă ma ți ti mi".split())
 _NU_ESTE = (("nu", "este"), ("nu", "e"), ("nu", "era"), ("nu", "sunt"))
+# 2026-11-29 (idea 35): «nu poți să spui.» | «Totul depinde de noi» → "you cannot say everything depends on
+# us"; «și n-am spus-o.» | «bătând în dreptul nimănui» → "and I haven't said it." A negated verb of saying
+# with nothing said yet waits for the next piece.
+_NEG_SAY_END = re.compile(r"\b(?:nu|n)\b[\s-]+(?:[a-z]+[\s-]+){0,2}?(?:spui|spune|spun|spunem|spuneti|zic|zici|zice|"
+                          r"zicem|spus|zis)(?:-o|-l)?\W*$")
 OPEN_GAP_S = 1.0               # «nu este forma.» | «eșecului» came 0.99 s apart (bench 2026-11-15)
 OPEN_EXTRA_S = 6.0             # such a piece may merge past hold_max_s by this much («…pentru că iubește.» was 6.8 s)
 
@@ -88,6 +95,8 @@ def open_end(text: str) -> bool:
     if last in TRANSITIVE_END and (last in SAY_END or before not in _OBJECT_CLITIC):
         return True
     if len(words) >= 3 and tuple(words[-3:-1]) in _NU_ESTE and len(last) >= 4:
+        return True
+    if _NEG_SAY_END.search(fold_diacritics(t.lower())):
         return True
     sents = [s for s in re.split(r"(?<=[.!?])\s+", t) if s.strip()]
     if len(sents) >= 2:
@@ -173,13 +182,26 @@ def _spoken_ago(ev: dict) -> float | None:
 
 
 _CHRISTMAS = re.compile(r"\bChristmas\b(?!\s+Child)")
+# the programme («Operation Christmas Child», its shoeboxes, Samaritan's Purse): «Christmas» stays
+_OCC = re.compile(r"\b(?:operation|operațiunea|aration|child|chal|shoe\s*box\w*|shubaks|samaritan)\b", re.I)
+# the recogniser's «Aration Christmas Charles», «Christos Chal», «Christmas Chal»: the programme's name
+_OCC_HEARD = re.compile(r"\b(?:[A-Za-z]*ration\s+)?(?:Christmas|Christos|Hristos|Christ)\s+(?:Ch[a-z]*|Child)\b")
 
 
 def christmas_to_hristos(text: str, prev: str = "", info: dict | None = None) -> str:
     """Idea 28 (2026-11-15): the Romanian recogniser wrote «Hristos» as the English "Christmas"
     (the boost for "Operation Christmas Child" pulls it): "Christmas is risen!" on screen. In a
-    Romanian piece it is «Hristos», unless «Crăciun» is said here or just before."""
-    if "Christmas" not in text or re.search(r"cr[ăa]ciun", f"{prev} {text}", re.I):
+    Romanian piece it is «Hristos», unless «Crăciun» is said here or just before. `prev` holds the
+    piece before and the multilingual transcript of this one (idea 2, 2026-11-29): «Christmas» next to
+    Operation / Child / shoebox there is the programme, kept («Aration Christmas Charles» → "Aration
+    Christ Charles", «Christos Chal» → "Hristos Chal"), and written out when that transcript has it."""
+    around = f"{prev} {text}"
+    if re.search(r"\bChristmas\s+Child\b", prev or "") and _OCC_HEARD.search(text):
+        fixed = _OCC_HEARD.sub("Operation Christmas Child", text)
+        if fixed != text and info is not None:
+            info["christmas"] = text
+        return fixed
+    if "Christmas" not in text or re.search(r"cr[ăa]ciun", around, re.I) or _OCC.search(around):
         return text
     fixed = _CHRISTMAS.sub("Hristos", text)
     if fixed != text and info is not None:
@@ -233,6 +255,24 @@ def non_english(text: str, names=frozenset()) -> int:
         if f not in en and f not in known:
             bad.add(f)
     return len(bad)
+
+
+# idea 37: words of a third language (Spanish, Portuguese, Italian) that are neither Romanian nor English
+_OTHER_LANG = frozenset("""durante que los las del pero muy por está están esto hay nosotros ustedes también porque
+cuando donde gracias señor dios hermanos entonces así todos bueno vamos tengo tiene hacer puede como sistema iglesia
+nuestro nuestra usted ahora aquí mucho muchos siempre nada quiero palabra vida eso esta ese obrigado igreja senhor
+deus irmãos muito você grazie signore chiesa fratelli""".split())
+
+
+def other_language(text: str) -> bool:
+    """A piece in neither Romanian nor English: one of its words is a third language's own word
+    (Spanish «durante», «que»), in neither lexicon, and the piece does not read as Romanian."""
+    lex = gate.lexicon()
+    ws = [w.lower() for w in re.findall(r"[^\W\d_]+", text)]
+    if len(ws) < 2 or lang_score(text) > 0.5:
+        return False
+    marks = [w for w in ws if w in _OTHER_LANG and fold_diacritics(w) not in lex["ro"] and w not in lex["en"]]
+    return bool(marks)
 
 
 RO_IN_EN_MARGIN = 0.2          # idea 12: the Romanian transcript's real-word share must beat the English one's by this
@@ -751,8 +791,22 @@ class PipelineMixin:
         if c is None:
             c = self._sent_cut = sentences.SentenceCutter()
         c.cap_s = float(self.lc.get("sentence_cap_s", 12.0) or 12.0)
+        c.cap_words = int(self.lc.get("sentence_cap_words", 0) or 0)
         c.gap_s = self._sent_gap_s()
+        c.names = self._sent_names() if self.lc.get("hold_names", True) else frozenset()
+        c.hold_open = bool(self.lc.get("hold_open_end", True))
         return c
+
+    def _sent_names(self) -> frozenset:
+        """Today's names, folded words (3+ letters), for the sentence cutter: a list of names is not cut."""
+        rows = getattr(getattr(self, "gloss", None), "session", None) or []
+        names = [r.get("ro") or "" for r in rows]
+        key = tuple(names)
+        if getattr(self, "_sent_names_key", None) != key:
+            self._sent_names_key = key
+            self._sent_names_set = frozenset(fold_diacritics(w.lower()) for n in names for w in re.findall(r"[^\W\d_]+", n)
+                                             if len(w) >= 3 and w[:1].isupper())
+        return self._sent_names_set
 
     def _heard_piece(self, ev: dict):
         """The Heard panel with the sentence buffer: each piece's words as soon as it is heard (as
@@ -908,8 +962,25 @@ class PipelineMixin:
             quiet = min(float(self.lc.get("sentence_quiet_s", 1.0) or 1.0), QUIET_MAX_S)   # see QUIET_MAX_S
             if silence >= gap:
                 self._sent_flush("gap")
-            elif c.waiting_end and silence >= quiet:
+            elif c.waiting_end and silence >= quiet and not self._sent_open(c):
                 self._sent_flush("quiet")
+
+    def _sent_open(self, c) -> str | None:
+        """Why the buffered sentence, though it ends in . ! ?, waits for the next piece (up to
+        sentence_gap_s of silence) instead of going after sentence_quiet_s: its last words need the
+        next ones (idea 35: «n-am spus-o.», «pentru că iubește.»), it stops inside a run of today's
+        names (idea 2: «familia Pop Ion și Maria.» | «familia …»), or (English) on a date whose day
+        may go on («December 1.» | «4th», idea 25). None: it may go."""
+        text = " ".join((e.get(c.key) or "") for e in c.evs).strip()
+        if not text:
+            return None
+        if c.key == "ro" and self.lc.get("hold_open_end", True) and open_end(text):
+            return "open_end"
+        if c.key == "multi" and self.lc.get("hold_dates", True) and sentences.date_open(text):
+            return "date"
+        if self.lc.get("hold_names", True) and sentences.ends_in_names(text, c.names):
+            return "names"
+        return None
 
     def _submit(self, ev: dict):
         with self._worker_lock:
@@ -1103,7 +1174,13 @@ class PipelineMixin:
         reads as English (idea 10); clean English there is translated EN→RO this once (idea 12)."""
         ro, multi = ev.get("ro") or "", ev.get("multi") or ""
         auto = self.lang.mode == "auto"
-        lang = self.lang.update(multi or ro, ro=ro if multi else None)
+        # idea 37 (2026-11-29): the congregation's murmur at -46 dB taken as English («shelly binary»)
+        # switched the captions to English; speech this quiet neither votes nor falls back to English
+        quiet = self._quiet(ev)
+        if quiet and auto and self.lang.current == self.lang.home:
+            lang = self.lang.current
+        else:
+            lang = self.lang.update(multi or ro, ro=ro if multi else None)
         english = multi                                   # English is Parakeet's text
         if lang == "en":
             return "en", english or ro, {}
@@ -1114,7 +1191,9 @@ class PipelineMixin:
             # text of the same audio would say them twice (luigi-mitoi 24:59, 17 words, bench 2026-11-15)
             return "ro", "", {}
         s = lang_score(multi)
-        if auto and s <= 0 and self._gate_ok(english, "en") and not self._gate_ok(multi, "ro") \
+        if self._quiet(ev, 5.0) and self._many_voices(multi):   # -39.4 dB at 09:05:47
+            return "ro", "", {"many_voices": multi}       # the congregation praying together (idea 37)
+        if auto and s <= 0 and not quiet and self._gate_ok(english, "en") and not self._gate_ok(multi, "ro") \
                 and not non_english(english, self._gate_names()):
             # an English sentence the RO model missed; a lone one with no Romanian transcript to check
             # it against must be all English words: fast Romanian read during Gen 26:24 came out as
@@ -1123,6 +1202,26 @@ class PipelineMixin:
         if s >= 0:
             return "ro", multi, {"fallback": "multi"}   # the RO model heard nothing ("binecuvinteze.")
         return "ro", "", {}
+
+    def _quiet(self, ev: dict, margin: float = 0.0) -> bool:
+        """The piece's speech level is under live.lang_min_db (+ margin): a murmur, not a speaker."""
+        lim = self.lc.get("lang_min_db", -40)
+        if lim is None:
+            return False
+        lvl = (self._input_fields(ev).get("level") or {}) if hasattr(self, "_level_over") else (ev.get("level") or {})
+        db = lvl.get("speech_db") if isinstance(lvl, dict) else None
+        return isinstance(db, (int, float)) and db < float(lim) + margin
+
+    def _many_voices(self, multi: str) -> bool:
+        """With the Romanian recogniser silent and the speech quiet: the multilingual transcript is
+        mostly no Romanian or English word («Rugashuni, Russia Benefantaro», 09:05:47): many voices at
+        once, handled like a song (not captioned)."""
+        ws = re.findall(r"[^\W\d_]+", multi or "")
+        if not ws:
+            return False
+        lex = gate.lexicon()
+        known = sum(fold_diacritics(w.lower()) in lex["ro"] or w.lower() in lex["en"] for w in ws)
+        return known / len(ws) < 0.5
 
     def _gate_names(self) -> set:
         rows = getattr(self.gloss, "rows", None) or []
@@ -1139,6 +1238,16 @@ class PipelineMixin:
                                            gate.lexicon()["names"])
         if fixed:
             info["names_fixed"] = [list(f) for f in fixed]
+        return text
+
+    def _repair_phrases(self, text: str, lang: str, info: dict) -> str:
+        """Stock church phrases the Romanian recogniser misheard into another meaning, back to the
+        phrase when the words around them say so (idea 28, phrase_repair.py); logged as `phrases_fixed`."""
+        if lang != "ro" or not self.lc.get("phrase_repair", True):
+            return text
+        text, fixed = phrase_repair.repair(text, gate.lexicon()["ro"], getattr(self, "_prev_piece_src", ""))
+        if fixed:
+            info["phrases_fixed"] = [list(f) for f in fixed]
         return text
 
     def _echo_word(self, ev: dict, text: str, check: bool = True) -> bool:
@@ -1177,6 +1286,9 @@ class PipelineMixin:
         split = guards.split_ne(fixed, gate.lexicon()["ro"])
         if split != fixed:
             info["ne_split"], fixed = fixed, split
+        verse = scripture.verse_digits(fixed)           # «versetul 4,7» is verse 47 (idea 3, 2026-11-29)
+        if verse != fixed:
+            info["verse_digits"], fixed = fixed, verse
         alt = ev.get("multi") or ""
         fixed, days = guards.month_days(fixed, alt)
         if days:
@@ -1236,6 +1348,12 @@ class PipelineMixin:
                 and (lang_score(alt) < -0.15 if other == "en" else lang_score(alt) > 0.15)
                 and gate.screen(alt, other, gate.lexicon(), names, min_real) == (alt.strip(), "", [])):
             return alt, other, {"gate_switched": src}
+        if not kept and self.lc.get("other_language_drop", True) and other_language(src):
+            # idea 37 (2026-11-29): Spanish «Durante el sistema» read as a Romanian quote («el», «para» are
+            # Romanian words) and shown as «În timpul sistemului»: neither Romanian nor English, not captioned
+            self._log_failure(ev, "low_confidence", lang=lang, source=src, reason="other_language",
+                              features=gate.features(src, lang, gate.lexicon(), names))
+            return None, lang, {}
         if not kept and gate.screen(src, other, gate.lexicon(), names, min_real) == (src.strip(), "", []):
             return src, lang, {}                        # clean speech in the other language: a quote, shown as is
         if kept:
@@ -1307,9 +1425,18 @@ class PipelineMixin:
             return
         src_info.update(trimmed)
         src_text = self._repair_names(src_text, lang, src_info)
+        src_text = self._repair_phrases(src_text, lang, src_info)
         src_text = self._repair_numbers(ev, src_text, lang, src_info)
         if lang == "ro":
-            src_text = christmas_to_hristos(src_text, getattr(self, "_prev_piece_src", ""), src_info)
+            src_text = christmas_to_hristos(src_text, f"{getattr(self, '_prev_piece_src', '')} {ev.get('multi') or ''}",
+                                            src_info)
+            if self.lc.get("domnul_lord", True):          # idea 11: «domnul a spus» is the Lord
+                src_text = guards.lord_domnul(src_text, getattr(self, "_prev_piece_src", ""), src_info)
+        translate.EN_RO_GLOSSARY = bool(self.lc.get("glossary_en_ro", True))
+        if lang == "en" and translate.EN_RO_GLOSSARY and src_text.strip() \
+                and not translate.stage_directions(src_text).strip():
+            self._log_failure(ev, "stage_direction", lang=lang, source=src_text)   # "next slide, please" (idea 13)
+            return
         if self._echo_word(ev, src_text, check=not at_split):   # "trecute." then "trecut." alone (logged)
             return
         if lang == "ro" and scrap(src_text):            # «să-l.» → "call out.", «rom.» (logged)
@@ -1398,6 +1525,14 @@ class PipelineMixin:
         # (but not one that says the verse again: "I am the living water," He said, out, “If anyone
         # is thirsty…", John 7:37, 2026-11-15)
         redo = bool(is_verse and is_verse[0] and verse and verse[0].get("replace_prev") and last_out)
+        if is_verse and is_verse[0] and not redo and last_out:
+            # idea 3 (2026-11-29): the verse's first words are already on screen, said by the translator a
+            # caption ago ("…praise the Lord, for He is good." | "for he is good, for his loving kindness
+            # endures forever", Ps 106:1): they are not shown twice
+            kept = translate.drop_repeat(" ".join(last_out), translation)
+            if kept != translation and kept.strip():
+                src_info["verse_repeat_dropped"] = translation[:len(translation) - len(kept)].strip()
+                translation = kept
         if redo:
             keep = [k for k in (translate.around_verse(x, out[0]) for x in last_out[:-1]) if k]
             translation = " ".join(keep + [translation])

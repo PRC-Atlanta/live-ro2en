@@ -94,6 +94,8 @@ _LEAD = {"ro": set("si de la in pe cu din ca sa ca care dar ci iar pentru prin u
 _INTO = {"ro": set("ca el ea ei ele noi voi tu eu care ce de si cum cel cea cei spunea zice spune "
                    "zicea scrie sau".split()),
          "en": set("that he she they we you who which what how says said".split())}
+_NEG_SAID = {"ro": re.compile(r"\b(?:nu|n|nici|niciodata)\b"), "en": re.compile(r"\b(?:not|no|never|nor)\b")}
+_NEG_TGT = {"en": {"not", "no", "never", "nor", "neither"}, "ro": {"nu", "nici", "niciodata", "n"}}
 PREV_SHARE = 0.6        # the previous piece's words that must align with the verse to redo it
 # archaic KJV forms, matched as the modern words a preacher says
 _KJV = {"thee": "you", "thou": "you", "ye": "you", "thy": "your", "thine": "your", "hath": "has",
@@ -684,6 +686,16 @@ class Matcher:
                 if not ends and t1 - 1 > t0 and ks[t1 - 1] and ks[t1 - 1] <= _LEAD[tgt] \
                         and not _BREAK.search(ws[t1 - 1][-1:]):
                     t1 -= 1
+            # never end just before the verse's negation (Ez 22:28 "saying, ‘The Lord God says,’ when the
+            # Lord has" | «și Domnul nu vorbește», 2026-11-29: the opposite on screen): when the speaker's
+            # last words say «nu» and a not / no / never comes within 3 words, show to its clause's end
+            if v == vz and not ends and piece and \
+                    _NEG_SAID[src].search(fold_diacritics(text[piece[max(0, len(piece) - 4)][1]:].lower())):
+                k = next((q for q in range(t1, min(t1 + 3, len(ws))) if ks[q] and ks[q] & _NEG_TGT[tgt]), None)
+                if k is not None:
+                    t1 = next((q + 1 for q in range(k, min(k + 5, len(ws))) if _BREAK.search(ws[q][-1:])),
+                              min(k + 2, len(ws)))
+                    ends = t1 >= len(ws)
             if done is not None and done[0] == v:
                 t0 = done[1] if t0 - done[1] <= 2 else t0  # go on where the last caption stopped
             seen = self.recent.get(v)

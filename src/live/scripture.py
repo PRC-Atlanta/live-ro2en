@@ -34,6 +34,15 @@ _FILL = {"capitolul", "capitol", "cap", "chapter", "versetul", "versetele", "ver
 _RANGE = {"pana", "to", "through", "thru"}
 # book names that are also common words: a book only when written with a capital ("Job 3")
 _COMMON = {"job", "numbers", "acts", "mark", "judges", "kings", "ruth", "tit", "romani"}
+_VERSE_WORDS = {"versetul", "verset", "verse", "v"}
+# «versetul 4,7»: the recogniser's comma inside a two-digit verse number (2026-11-29: Ps 106:47 → "Psalm 4:7")
+_VERSE_DIGITS = re.compile(r"\b(versetul|verset|verse)\s+(\d),\s?(\d)\b(?![,.]?\s?\d)", re.I)
+SPAN_CHUNKS = 30        # an announced span (Mt 9:1-13) stays the reference this long at most
+
+
+def verse_digits(text: str) -> str:
+    """«versetul 4,7» → «versetul 47» (a single verse said as one number)."""
+    return _VERSE_DIGITS.sub(r"\1 \2\3", text)
 
 
 def _words(text: str) -> list[str]:
@@ -70,11 +79,13 @@ BOOKS = load_books()
 @dataclasses.dataclass
 class Ref:
     book: Book | None
-    chapter: int
+    chapter: int | None                 # None: «Psalmul … versetul 47», the chapter announced before
     verse: int | None = None
     verse_end: int | None = None
 
     def nums(self) -> str:
+        if self.chapter is None:
+            return f"verse {self.verse}" if self.verse else ""
         if self.verse is None:
             return str(self.chapter)
         return f"{self.chapter}:{self.verse}" + (f"-{self.verse_end}" if self.verse_end else "")
@@ -144,7 +155,11 @@ def _match_book(w: list[str], raw: list[str], i: int, books) -> tuple[Book | Non
                         continue
                     j += 1
                 j += 1
-            if key and tuple(w[j:j + len(key)]) == key and j + len(key) > best_j \
+            got = tuple(w[j:j + len(key)])
+            # the last word cut short by the recogniser: «1 Tesalonic» (2026-11-29), with its ordinal
+            cut = bool(num) and len(got) == len(key) and got[:-1] == key[:-1] and len(got[-1]) >= 6 \
+                and key[-1].startswith(got[-1])
+            if key and (got == key or cut) and j + len(key) > best_j \
                     and not (len(key) == 1 and key[0] in _COMMON and not raw[j][:1].isupper()):
                 best, best_j = b, j + len(key)
     return best, best_j
@@ -153,10 +168,18 @@ def _match_book(w: list[str], raw: list[str], i: int, books) -> tuple[Book | Non
 def find(text: str, books=None) -> Ref | None:
     """The last Bible reference announced in the text, or None."""
     books = BOOKS if books is None else books
+    text = verse_digits(text)
     w, raw, found, i = _words(text), _WORD_RE.findall(fold_diacritics(fix_cedilla(text))), None, 0
     while i < len(w):
         b, j = _match_book(w, raw, i, books)
         if b is not None:
+            k0 = _skip(w, j)
+            if any(x in _VERSE_WORDS for x in w[j:k0]) and not any(x in ("capitolul", "capitol", "cap", "chapter")
+                                                                    for x in w[j:k0]):
+                v, k = _number(w, k0)                    # «Psalmul în versetul 47»: a verse, no chapter
+                if v is not None:
+                    found, i = Ref(b, None, v), k
+                    continue
             ch, v, end, k = _numbers(w, j)
             if ch is not None and ch <= 150:
                 found, i = Ref(b, ch, v, end), k
@@ -223,6 +246,15 @@ class Reading:
             ref = find(f"{book_end.ro} {text}", self.books)
             if ref is not None and (ref.book is not book_end or ref.verse is None):   # «Ioan.» | «12 ucenici»
                 ref = None
+        last = getattr(self, "last_chapter", None)
+        if last is None:
+            last = self.last_chapter = {}
+        if ref is not None and ref.chapter is None:
+            # «cum spune Psalmul în versetul 47»: the chapter announced last for that book (Ps 106,
+            # 09:35:37), never "Psalm 4:7" (2026-11-29); with none known, no reference
+            ch = self.ref.chapter if self.ref is not None and self.ref.book is ref.book and self.ref.chapter \
+                else last.get(ref.book.en if ref.book else None)
+            ref = dataclasses.replace(ref, chapter=ch) if ch else None
         if ref is not None:
             if ref.book is None and self.ref is not None and self.ref.book is not None and self.left > 0 \
                     and ref.chapter == self.ref.chapter:
@@ -230,7 +262,11 @@ class Reading:
             vo = verse_only(text) if ref.verse is None else None
             if vo is not None:                                          # 'Romani 14 … de la versetul 7'
                 ref = dataclasses.replace(ref, verse=vo[0], verse_end=vo[1])
-            self.ref, self.left, self.announced = ref, self.chunks, True
+            # an announced span (Mt 9:1-13) is read over more pieces than CHUNKS: in force while it is read
+            span = (ref.verse_end - ref.verse + 1) if ref.verse and ref.verse_end else 0
+            self.ref, self.left, self.announced = ref, min(SPAN_CHUNKS, max(self.chunks, 2 * span + 2)), True
+            if ref.book is not None and ref.chapter:
+                last[ref.book.en] = ref.chapter
             return ref
         prev_announced, self.announced = self.announced, False
         if self.ref is None or self.left <= 0:

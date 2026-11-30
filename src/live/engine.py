@@ -102,7 +102,26 @@ CHURCH_PHRASES = ["slăvit să fie Domnul", "slăviți să fie", "lăudat să fi
                   # numele» ×6, «chipul» (Col 1:15) → "chip" / "face", «slavei» → "slave", «pocăită» heard
                   # «păcălită» → "cheated on" (a boost only: «păcălit» is a real word and is never rewritten)
                   "mărit să fie numele Lui", "chipul lui Hristos", "slava Domnului", "slavei Domnului",
-                  "pocăit", "pocăită", "pocăiți"]
+                  "pocăit", "pocăită", "pocăiți",
+                  # 2026-11-29: «rugăciune în comun» → "prayer in common" (the idiom row says: prayer together)
+                  "rugăciune în comun", "rugăciunea în comun",
+                  # 2026-11-29: «rugăciune de cauză» → "prayer for a cause" (idiom row: prayer for requests)
+                  "rugăciune de cauză", "rugăciunea de cauză",
+                  # 2026-11-29 morning (idea 28): misheard words that flipped the meaning. «înoit» → "God has
+                  # exhausted His goodness", «neimicească» → "defile", «mă lovesc» → "I don't love anyone",
+                  # «închisoare» → "in prison", «rana ta» → "your wound", «ocăința» → "obedience", «în viață» for
+                  # «în veac», «Mar sera» → "But sir", «corectă» → "correctly", «chioș» → "crack", «Bun, veniți».
+                  # The near-misses that a boost has not been enough for are also repaired (phrase_repair.py).
+                  # «pocăință» and «pocăința» both: boosting only the definite form turned two right «pocăință»
+                  # into «pocăința» (luigi-mitoi, br-random-1). «certuri», «cec», «sanctuarul» (heard «corturi»,
+                  # «prin cer», «sectorul») were tried and left out: no fix in the 11-29 clips, and the corrected
+                  # sermons' WER was a little worse with them.
+                  "și-a înnoit bunătatea", "își înnoiește", "nimicească", "lovesc în nimeni", "stăm în picioare",
+                  "hrană tare", "pocăință", "pocăința", "slăbănogul", "în veac", "Marți seara", "colecta",
+                  "chioșc", "bun venit",
+                  # «Macon, Georgia» → «Make în Gheorghiță» (a saved first name): where we live, said in Romanian
+                  # too. The rest of the places list (keywords_en.txt) is English only: see there.
+                  "Georgia", "Atlanta"]
 
 class NemoSTT:
     """NeMo hybrid TDT/CTC model called directly: preprocessor + encoder on the Apple GPU
