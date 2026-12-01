@@ -318,6 +318,8 @@ def mismatches(src: str, out: str, lang: str, tgt: str) -> dict:
         issues["negation"] = {"source": na, "translation": nb}
         if na and lang == "ro" and tgt == "en" and tag_only(out):
             issues["negation"]["tag"] = True            # "I defeated them…, didn't I?" for «n-a învins…, nu?»
+        if na and lang == "ro" and (s := initial_n(src)):
+            issues["negation"]["initial"] = s           # «N-am fost în gândul meu» → "I was in my thoughts"
     elif na and nb and lang == "ro" and tgt == "en" and (q := question_for_statement(src, out)):
         issues["negation"] = {"source": True, "translation": "question", "sentence": q}
     elif na and nb:
@@ -340,6 +342,18 @@ _NEG_QUESTION = re.compile(r"^\W*(?:wouldn't|won't|don't|doesn't|didn't|isn't|ar
                            r"haven't|hasn't)\s+(?:you|we|he|she|it|they|i)\b", re.I)
 
 
+# a sentence that starts with a contracted negation: «N-a spus că…», «N-am fost…», «N-ai…». Never the
+# recogniser's stray «nu» (that one is a word on its own, mid-sentence), so the guard may ask NLLB
+# for it (2026-11-29: Gemma gave the same English with the note: "He said that he wants to defile the
+# church", "I was in my thoughts")
+_INITIAL_N = re.compile(r"^\W*n-(?:a|am|ai|au|ați|ati|o|ar|aș|as|are|aveți|avem|avea|ați|e|i|ar)\b", re.I)
+
+
+def initial_n(src: str) -> str:
+    """The first sentence of `src` that starts with «N-a / N-am / N-ai…», or ""."""
+    return next((x for x in _sentences(fix_cedilla(src)) if _INITIAL_N.match(x)), "")
+
+
 def tag_only(out: str) -> bool:
     """The English says "not" only in a tag question ("…, didn't I?"): the source's «n-» is lost."""
     t = fix_cedilla(out).replace("\u2019", "'")
@@ -355,7 +369,7 @@ def question_for_statement(src: str, out: str) -> str:
         sa, sb = [src], [" ".join(sb)]
     for x, y in zip(sa, sb):
         if not x.rstrip().endswith("?") and re.match(r"^\W*(?:n-|nu\b)", fix_cedilla(x).strip(), re.I) \
-                and _NEG_QUESTION.search(y):
+                and not _RHETORICAL.match(fix_cedilla(x)) and _NEG_QUESTION.search(y):
             return x
     return ""
 
@@ -373,6 +387,39 @@ _NU_ESTE_ADJ = re.compile(r"^\W*nu(?:\s+este|\s+e|-i)\s+(?:oare\s+)?(?:așa\s+de
 # «domnule» (sir) / «domnul B» / «domnul din America»: a man, not God (11:00-11:05, 2026-11-15)
 _DOMNUL_MAN = re.compile(r"\b[Dd]omnule\b|\b[Dd]omnul(?:ui)?\s+(?:din\s+(?!cer|ceruri|slav)[^\W\d_]+|[A-ZĂÂÎȘȚ]\b|[A-ZĂÂÎȘȚ]\.|"
                          r"(?!Isus|Hristos|Dumnezeu|Domn|Iehova|Sfânt|Duh)[A-ZĂÂÎȘȚ][a-zăâîșț]+\b)|\bdomnul\s+doctor", re.U)
+# «Nu vreți ca cei ce au plecat să vină înapoi?» (2026-11-29, the recogniser dropped the "?"): a
+# rhetorical question, "Don't you want …?", not "You do not want …"
+_RHETORICAL = re.compile(r"^\W*(?:(?:și|dar|oare)\s+)?nu\s+(?:vreți|vrei|doriți|dorești|vedeți|vezi|știți|știi)\b"
+                         r"(?!\s+(?:să\s+)?(?:mai\b|nimic|niciodată))", re.I)
+# idea 11 (2026-11-29): «însă domnul a spus că El este bun» (the recogniser's lower case) → "but the
+# gentleman said": the 11-15 «domnul = sir» rule taken too far. «domnul» with no name / initial /
+# «din <place>» / «doctor» after it is the Lord when a verb of speaking follows or the piece speaks of
+# God or prays; only a vocative «domnule» and «domnul + name» are a man.
+_DOMNUL_BARE = re.compile(r"\bdomnul(ui)?\b(?!\s+(?:din\b|doctor\b|[A-ZĂÂÎȘȚ]))")
+_SPEAK_AFTER = re.compile(r"^\s*(?:(?:ne|mi|ți|i|v|le|ni)-?\s*|ne\s+|mi\s+|ți\s+|i\s+|v\s+|le\s+|ni\s+)?(?:a|au|o\s+să|va)?\s*"
+                          r"(?:spus|zis|vorbit|promis|poruncit|descoperit|arătat|grăit|spune|zice|vorbește|promite|"
+                          r"poruncește|spunea|zicea|vorbea)\b", re.I)
+_PRAYER = re.compile(r"\b(?:Doamne|rugăciune\w*|ne\s+rugăm|să\s+ne\s+rugăm|Amin|descoperire|revelație|"
+                     r"proorocie|profeție|Duhul|Cuvântul)\b", re.I)
+
+
+def lord_domnul(text: str, prev: str = "", info: dict | None = None) -> str:
+    """«domnul» → «Domnul» where it is the Lord (see _DOMNUL_BARE). Logged as `domnul_lord`."""
+    if "domnul" not in text:
+        return text
+    around = f"{prev} {text}"
+
+    def sub(m):
+        after = text[m.end():]
+        if _SPEAK_AFTER.match(after) or names_god(around) or _PRAYER.search(around):
+            return "D" + m.group(0)[1:]
+        return m.group(0)
+    fixed = _DOMNUL_BARE.sub(sub, text)
+    if fixed != text and info is not None:
+        info["domnul_lord"] = text
+    return fixed
+
+
 _NUI_ASA = re.compile(r"\bnu-i a[șs]a\s+c[ăa]\b|\bnu\s+e(?:ste)?\s+a[șs]a\s+c[ăa]\b", re.I)
 
 
@@ -394,6 +441,11 @@ def notes(text: str, lang: str) -> list[str]:
     if _DOMNUL_MAN.search(t):
         out.append("«domnule», «domnul + a name or initial», «domnul din …», «domnule doctor» are a man: sir, "
                    "Mr. …, the gentleman from …; never the Lord. Lower case you/he for him.")
+    for x in re.split(r"(?<=[.!?])\s+", t.strip()):
+        if _RHETORICAL.match(x):
+            out.append("«" + x.strip() + "» is a rhetorical question, \"Don't you want …?\" (\"Don't you want those who "
+                       "left to come back?\"), also without a question mark: keep it a question.")
+            break
     if _NUI_ASA.search(t):
         out.append("«nu-i așa că …?» means «isn't it true that …?»: keep it a question, it is not a "
                    "negation.")
@@ -429,6 +481,9 @@ def _note(issues: dict, src: str, lang: str) -> str:
     elif neg is not None and neg.get("tag"):
         parts.append("The main verb of the source is negative («n-a învins» = did not win): put not in the "
                      "main clause. The «nu?» at the end only means \"right?\".")
+    elif neg is not None and neg.get("initial"):
+        parts.append("The sentence «" + neg["initial"].strip() + "» starts with a negation («N-a» = did not / has not, "
+                     "«N-am» = I did not / I was not): the English must say not in that sentence.")
     elif neg is not None:
         parts.append("The source has NO negation: the translation must not contain not, no, never "
                      "or no longer." if not neg["source"] else
@@ -436,6 +491,9 @@ def _note(issues: dict, src: str, lang: str) -> str:
     if issues.get("god"):
         parts.append("The source does not name God: do not add God, the Lord, Jesus or Christ; translate only "
                      "the words that are there.")
+    if issues.get("names"):
+        parts.append("The source names no one (" + ", ".join(issues["names"]) + " is not in it): «fratele» "
+                     "alone is \"the brother\", «sora» alone \"the sister\". Do not add a name.")
     if "numbers" in issues:
         want = issues["numbers"]["source"]
         parts.append("Numbers in the source: " + (", ".join(map(str, want)) if want else "none")
@@ -455,10 +513,12 @@ def _fallback_may_fix(issues: dict) -> bool:
     translation lacks is most often the recogniser's stray «nu» («Vă nu salută») or a "lest" said
     otherwise; NLLB put it back as "It does not greet you" and "Holy shit, let's not…" (bench on
     the corrected sermons, 2026-10-26), so Gemma's answer stays."""
-    return "numbers" in issues or _invented_not(issues) or bool((issues.get("negation") or {}).get("tag"))
+    neg = issues.get("negation") or {}
+    return "numbers" in issues or _invented_not(issues) or bool(neg.get("tag")) or bool(neg.get("initial"))
 
 
-def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None) -> tuple[str, dict]:
+def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None, names=None, prev: str = "",
+          common=frozenset()) -> tuple[str, dict]:
     """Compare numbers and negations of `src` and its translation `out`. On a mismatch,
     translate again: (1) without context, number words as digits; (2) the same with a note
     naming the problem (Gemma); (3) with `fallback` (NLLB: literal), only for numbers or a
@@ -468,7 +528,15 @@ def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None
     "kept": "first"|"retry"|"note"|"fallback", "first"|"retry"|"tries"}}."""
     if not out.strip() or re.findall(r"\w+", src.lower()) == re.findall(r"\w+", out.lower()):
         return out, {}                                  # nothing, or the source echoed (a quote)
-    issues = mismatches(src, out, lang, tgt)
+
+    def find(o):
+        iss = mismatches(src, o, lang, tgt)
+        if names and lang == "ro" and tgt == "en":      # idea 39: a saved name nobody said
+            bad = invented_names(src, o, names, prev, common)
+            if bad:
+                iss["names"] = bad
+        return iss
+    issues = find(out)
     if not issues:
         return out, {}
     rec = {"issues": issues, "kept": "first"}
@@ -483,12 +551,12 @@ def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None
             rec.setdefault("error", rec["errors"][name])
             return None
         tries[name] = again
-        return again if again and not mismatches(src, again, lang, tgt) else None
+        return again if again and not find(again) else None
 
     # a translator without context (NLLB) gives the same answer to the same text: no point asking
     plain = not (text == src and not hasattr(tr, "context"))
     got = attempt("retry", lambda: _retranslate(tr, text, lang, tgt, gloss)) if plain else None
-    if got is None and ("negation" in issues or "god" in issues) and _takes_note(tr, lang, tgt):   # numbers alone: often a false alarm
+    if got is None and ("negation" in issues or "god" in issues or "names" in issues) and _takes_note(tr, lang, tgt):   # numbers alone: often a false alarm
         got = attempt("note", lambda: _retranslate(tr, text, lang, tgt, gloss, note=_note(issues, src, lang)))
     if got is None and fallback is not None and fallback is not getattr(tr, "trs", {}).get((lang, tgt), tr) \
             and _fallback_may_fix(issues):
@@ -503,6 +571,10 @@ def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None
             "negation" not in mismatches(src, tries["fallback"], lang, tgt):
         rec.update(kept="fallback", first=out, tries=tries, unresolved=True)
         return tries["fallback"], {"guard": rec}
+    if "names" in issues:                               # still a name nobody said: it goes
+        best = next((v for v in tries.values() if v and set(find(v)) <= {"names"}), out)
+        rec.update(kept="names_dropped", first=out, tries=tries)
+        return drop_names(best, invented_names(src, best, names, prev, common)), {"guard": rec}
     if not plain:
         rec["retry"] = None
     elif len(tries) == 1:
@@ -574,8 +646,12 @@ def month_days(text: str, alt: str = "") -> tuple[str, list]:
         days = [(a, b) for a, b in days if 1 <= a < b <= 31]
         year = 1900 <= int(num) <= 2100
         mon = re.escape(month)
-        heard_day = re.search(rf"\b{mon}\s+(\d{{1,2}})(?:[.\-–]\s?(\d{{1,2}}))?\b|\b(\d{{1,2}})(?:[.\-–]\s?(\d{{1,2}}))?\s+{mon}\b",
-                              alt or "", re.I)
+        heard_all = list(re.finditer(rf"\b{mon}\s+(\d{{1,2}})(?:[.\-–]\s?(\d{{1,2}}))?\b|\b(\d{{1,2}})(?:[.\-–]\s?(\d{{1,2}}))?\s+{mon}\b",
+                                     alt or "", re.I))
+        heard_day = heard_all[0] if heard_all else None
+        # every day the other recogniser heard by this month, not just the first («24 decembrie … decembrie 25»)
+        said_twice = next((d for h in heard_all for d in [next(x for x in h.groups() if x)]
+                           if num.startswith(d) and d.endswith(num[len(d):]) and 1 <= int(d) <= 31), None)
         if year and not (heard_day and num not in (alt or "")):
             return m.group(0)
         if year:
@@ -589,6 +665,9 @@ def month_days(text: str, alt: str = "") -> tuple[str, list]:
         elif days:
             a, b = days[-1] if len(days) > 1 and len(num) == 4 else days[0]
             rep = f"{month} {a}-{b}"
+        elif said_twice:
+            rep = f"{month} {said_twice}"              # «decembrie 255»: «25» said, its end heard twice at a
+            #                                            join (idea 25, 2026-11-29); the other recogniser heard 25
         else:
             return m.group(0)
         fixes.append((m.group(0), rep))
@@ -682,6 +761,19 @@ def lower_people(out: str, src: str, prev_src: str = "") -> str:
     return _PRON.sub(sub, out)
 
 
+# «Ce vrei să-ți fac?» (Luke 18:41) is the Lord asking a man: "what do You want me to do" put the capital on
+# the man (2026-11-29 evening 18:27:26, 18:29:53, the evening's theme). The one asked is never God.
+_LORD_ASKS = re.compile(r"\bvrei\s+să(?:-ți|\s+îți)\s+fac\b|\bvrei\s+să\s+fac\s+pentru\s+tine\b", re.I)
+_YOU_WANT = re.compile(r"\b((?:do|did|would|will)\s+)You(\s+(?:want|wish|like))\b|\b(for\s+)You(\W*$|\?)")
+
+
+def lord_asks(out: str, src: str) -> str:
+    """"you" in lower case in the answer to «ce vrei să-ți fac?»: the Lord asks, a person is asked."""
+    if not _LORD_ASKS.search(fix_cedilla(src or "")):
+        return out
+    return _YOU_WANT.sub(lambda m: (m.group(1) + "you" + m.group(2)) if m.group(1) else (m.group(3) + "you" + m.group(4)), out)
+
+
 # --- God put into a sentence that doesn't name Him (idea 23, the narrow part of the coverage check) ----
 # 2026-11-15 09:35 «a avut cancer… tot trupul i-a oprit de cancer» (cancer had spread through her body) →
 # "God stopped the cancer in her entire body"; 11:48 «dacă nu-i f[all] e l[ove]» → "if it is not the will
@@ -697,3 +789,54 @@ def invented_god(src: str, out: str) -> bool:
     if not _GOD_WORD_EN.search(out or "") or names_god(src):
         return False
     return not _GOD_ALLOW_RO.search(fold_diacritics(fix_cedilla(src or "").lower()))
+
+
+# --- a saved name the speaker did not say (idea 39) ----------------------------------------------------
+# 2026-11-29 19:25:43 «Spunea fratele aici.» → "Brother Ilie Puha was saying here.": the name was in no
+# part of the piece or the one before; the system prompt's own example («fratele Ilie Puha») and the
+# saved names gave Gemma one to fill «fratele» with. A wrong person credited on screen.
+_NAME_TOK = re.compile(r"[^\W\d_]+")
+_NAME_CUES = {"frate", "fratele", "fratelui", "sora", "sorei", "familia", "familiei", "brother", "sister",
+              "family", "pastor", "pastorul"}
+
+
+def _nfold(w: str) -> str:
+    return fold_diacritics(fix_cedilla(w).casefold())
+
+
+def invented_names(src: str, out: str, names, prev: str = "", common=frozenset()) -> list[str]:
+    """The words of `names` (saved and today's names) in the English that neither this Romanian piece
+    nor the one before says. A word that is also an English word or a Bible name's English (`common`,
+    folded) is never counted: "Peter" from «Petru», "Grace"."""
+    if not names or not out:
+        return []
+    own = set()
+    for n in names:
+        for w in _NAME_TOK.findall(n):
+            if len(w) >= 3 and w[:1].isupper() and _nfold(w) not in _NAME_CUES:
+                own.add(_nfold(w))
+    said = {_nfold(w) for w in _NAME_TOK.findall(f"{prev} {src}")}
+    bad = []
+    for w in _NAME_TOK.findall(out):
+        f = _nfold(w)
+        if w[:1].isupper() and f in own and f not in said and f not in common and w not in bad:
+            bad.append(w)
+    return bad
+
+
+def drop_names(out: str, bad: list[str]) -> str:
+    """`out` without the invented name words: "Brother Ilie Puha was saying here." → "The brother was
+    saying here."; elsewhere the words go."""
+    if not bad:
+        return out
+    alt = "|".join(re.escape(w) for w in sorted(bad, key=len, reverse=True))
+    run = rf"(?:\b(?:{alt})\b[\s,]*)+"
+
+    def title(m):
+        t = m.group(1)
+        return ("The " if t[0].isupper() else "the ") + t.lower() + m.group(2)
+    o = re.sub(rf"\b(Brother|Sister|brother|sister)\s+{run}(\W)", title, out)
+    o = re.sub(rf"\s*{run}", " ", o)
+    o = re.sub(r"\s+([,.!?;:])", r"\1", re.sub(r"\s{2,}", " ", o)).strip()
+    o = re.sub(r"\bthe the\b", "the", o, flags=re.I)
+    return o[:1].upper() + o[1:] if o else o

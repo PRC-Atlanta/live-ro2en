@@ -11,7 +11,11 @@ Standard library only (any python3).
   scripts/livectl.py get PATH                GET /api/PATH (json), e.g. get settings
   scripts/livectl.py logs                    the service logs, newest last (repo and installed app)
   scripts/livectl.py summary [LOG]           analysis of a service log (default: the newest)
-  scripts/livectl.py transcript [LOG] [OUT]  Romanian | English side by side, one phrase per pair
+  scripts/livectl.py transcript [LOG] [OUT]  Romanian | English side by side, one phrase per pair: every
+                                             phrase transcribed, a phrase not shown marked [paused] etc.
+  scripts/livectl.py save-transcripts [DAY] [DIR]
+                                             the transcript of every service log of DAY (default today,
+                                             YYYY-MM-DD) to DIR (default logs/transcripts/)
   scripts/livectl.py monitor [SECONDS]       event stream for Claude's Monitor tool: every SECONDS
                                              (default 60) the new phrases RO|EN; at once: clipping,
                                              behind, English detected, slow phrase, phase change, exit.
@@ -171,12 +175,31 @@ def summary(p: pathlib.Path) -> str:
     return "\n".join(out)
 
 
-def transcript(p: pathlib.Path) -> str:
+def transcript(p: pathlib.Path, shown_only: bool = False) -> str:
+    """Every phrase the recogniser transcribed, shown on screen or not (captions paused, low
+    confidence, ...): a phrase not shown carries its outcome in brackets. shown_only: only "ok"."""
     rows = []
-    for i, r in enumerate(r for r in read(p) if r.get("outcome") == "ok"):
+    phrases = (r for r in read(p) if (r.get("source") or "").strip() and r.get("outcome")
+               and (not shown_only or r["outcome"] == "ok"))
+    for i, r in enumerate(phrases):
         tag = ("Q" if r.get("profile") == "quality" else "F") + ("*" if r.get("lang") == "en" else " ")
-        rows.append(f"{i:03d} {r['time'][11:19]} {tag} RO: {r['source']}\n                EN: {r['translation']}")
+        note = "" if r["outcome"] == "ok" else f" [{r['outcome']}]"
+        rows.append(f"{i:03d} {r['time'][11:19]} {tag}{note} RO: {r['source']}\n"
+                    f"                EN: {r.get('translation') or ''}")
     return "\n".join(rows) + "\n"
+
+
+def save_transcripts(day: str, out_dir: pathlib.Path) -> list[pathlib.Path]:
+    """One transcript file per service log of DAY (YYYY-MM-DD), from every log folder."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved = []
+    for p in sorted((p for p in logs() if p.name.startswith(day)), key=lambda p: p.name):
+        text = transcript(p)
+        if text.strip():
+            out = out_dir / f"{p.stem}.transcript.txt"
+            out.write_text(text)
+            saved.append(out)
+    return saved
 
 
 def _pos_file(log: pathlib.Path) -> pathlib.Path:
@@ -312,6 +335,10 @@ def main(argv: list[str]) -> None:
             print(f"{p}  {p.stat().st_size // 1024} KB")
     elif cmd == "summary":
         print(summary(pick(args[0] if args else None)))
+    elif cmd == "save-transcripts":
+        day = args[0] if args else time.strftime("%Y-%m-%d")
+        for out in save_transcripts(day, pathlib.Path(args[1]) if len(args) > 1 else REPO / "logs" / "transcripts"):
+            print(f"{out}: {out.read_text().count(chr(10)) // 2} phrases")
     elif cmd == "transcript":
         p = pick(args[0] if args else None)
         text = transcript(p)

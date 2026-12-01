@@ -1,9 +1,9 @@
 ---
-name: startlive
-description: Start the Live RO2EN app and monitor it for the whole session, reading every translation as it comes and logging ideas to improve the translation in docs/translation_ideas.md. Use when the user types /startlive or asks to start the app and watch it.
+name: monitor
+description: Start the Live RO2EN app and monitor it for the whole session, reading every translation as it comes and logging ideas to improve the translation in docs/translation_ideas.md. Use when the user types /monitor (formerly /startlive) or asks to start the app and watch it.
 ---
 
-# /startlive: launch, monitor, collect translation ideas
+# /monitor: launch, monitor, collect translation ideas
 
 The user is improving translation quality. Captions go to their own computer only (no
 screens); still treat a running service as theirs: never stop, restart or change settings
@@ -99,14 +99,20 @@ On each event:
 
 The user disconnects and travels right after a service. **Only stop the recording** (Ctrl-C in
 its tab via `mcp__terminal__stop_terminal_tab`, so the WAV closes cleanly before the lid
-closes), stop re-arming the Monitor, say so in one line, and **start nothing else** — no
-analysis, clips, deleting or bench runs — until the user is back and says to go on. Leave the
-app as the user wants it (ask; don't stop it on your own).
+closes), **save the transcript** of everything transcribed today (one quick command, always):
+`python3 scripts/livectl.py save-transcripts` (writes `logs/transcripts/<log>.transcript.txt`
+for every service log of the day, from all log folders; lines transcribed while captions were
+paused are kept, marked `[paused]`), stop re-arming the Monitor, say so in one line, and
+**start nothing else** — no analysis, clips, deleting or bench runs — until the user is back and
+says to go on. Leave the app as the user wants it (ask; don't stop it on your own). If a service
+spans two log files (a restart, a second service), the command saves each; never delete these
+transcripts.
 
 ## 5. When the user is back and says to go on
 
-1. `python3 scripts/livectl.py summary` (newest log) and, for quality, the full transcript:
-   `python3 scripts/livectl.py transcript "" <scratchpad>/transcript.txt`, then read it all.
+1. `python3 scripts/livectl.py summary` (newest log) and, for quality, the full transcript saved
+   in step 4 (`logs/transcripts/`; rerun `save-transcripts <day>` if it is missing), then read it
+   all, including the `[paused]` lines.
 2. Update `docs/translation_ideas.md` with what the whole session shows.
 3. Cut the recording down: `python3 scripts/clip_recording.py plan` (check it: marks + what the
    log flags, ≤ 90 s per clip, ≤ 30 min in all, and the list of talks of 10+ min, which are

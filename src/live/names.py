@@ -90,7 +90,9 @@ def map_back(text: str, names: list[str], known: set[str] = frozenset()) -> str:
                 # a dictionary word ('Bethany', 'Sceva', 'Christian') only when short and sounding
                 # nearly the same as the name: 'Pua' (a Bible name too) is still Puha, 'Such Ava'
                 # still Suceava
-                strict = all(fold(w.group(0)) in known for w in win)
+                # a possessive is the word too: "Christ's" became "Christmas" (Operation Christmas Child),
+                # and NLLB wrote «Sângele Crăciunului» (bench 2026-11-29)
+                strict = all(re.sub(r"['’]s$", "", fold(w.group(0))) in known for w in win)
                 if strict and any(len(w.group(0)) > 4 for w in win):
                     continue                            # 'Christian' is a word, not Cristian
                 hit = next((c for c in cands if len(skeleton(heard)) >= 3 and _close(heard, c)

@@ -643,15 +643,19 @@ class SettingsMixin:
         self.gloss.set_session(self.session_terms)
         # the names typed in Settings → Names & words (Whistle used to be their only reader):
         # boosted and repaired like today's names
+        # (not the bundled places list: boosted in the Romanian recogniser it made up "Wisconsin",
+        # "Tennessee. States." and «Carolina» for «Colinda» - bench 2026-11-29; it serves English only)
         self.gloss.extra_names = [w.strip() for w in self.user_keywords() if w.strip()[:1].isupper()]
         self.cfg["spellings"] = merge_spellings(self._base_cfg.get("spellings"), self._user.get("spellings"),
                                                 term_spellings(self.session_terms))
         words = list(dict.fromkeys(self.user_keywords() + self._session_words()))
         ro = self.cfg["ro_names"] = namelist.ro_names(self.gloss)
+        heard = getattr(self, "_heard_names", None)          # idea 2: what this service taught
+        boost = list(dict.fromkeys(ro + (heard.boost() if heard is not None else [])))
         eng = getattr(self, "engine", None)
         if eng is not None and eng.poll() is None:
             try:
-                eng.stdin.write(json.dumps({"cmd": "keywords", "words": words, "ro": ro}) + "\n")
+                eng.stdin.write(json.dumps({"cmd": "keywords", "words": words, "ro": boost}) + "\n")
                 eng.stdin.flush()
             except (OSError, ValueError):
                 pass                               # the engine is exiting; the next start has them

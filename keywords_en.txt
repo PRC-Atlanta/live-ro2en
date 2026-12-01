@@ -61,3 +61,105 @@ amen
 
 # --- Our church: pastors, guest speakers, church and ministry names ---
 Philadelphia
+
+# --- Places (a standing list, idea 2): US states, Georgia towns, the cities guests come from ---
+# For the English recogniser and the English names (an English speaker's "Macon, Georgia"). Not boosted
+# in the Romanian recogniser: there it made up "Wisconsin", "Tennessee. States." and «Carolina» for
+# «Colinda» (bench 2026-11-29); only Georgia and Atlanta are boosted there (engine.CHURCH_PHRASES).
+Alabama
+Alaska
+Arizona
+Arkansas
+California
+Colorado
+Connecticut
+Delaware
+Florida
+Georgia
+Hawaii
+Idaho
+Illinois
+Indiana
+Iowa
+Kansas
+Kentucky
+Louisiana
+Maryland
+Massachusetts
+Michigan
+Minnesota
+Mississippi
+Missouri
+Montana
+Nebraska
+Nevada
+New Hampshire
+New Jersey
+New Mexico
+New York
+North Carolina
+North Dakota
+Ohio
+Oklahoma
+Oregon
+Pennsylvania
+Rhode Island
+South Carolina
+South Dakota
+Tennessee
+Texas
+Utah
+Vermont
+Virginia
+Washington
+West Virginia
+Wisconsin
+Wyoming
+Atlanta
+Macon
+Savannah
+Augusta
+Columbus
+Athens
+Lawrenceville
+Duluth
+Norcross
+Marietta
+Alpharetta
+Roswell
+Gainesville
+Buford
+Suwanee
+Cumming
+Dalton
+Chicago
+Detroit
+Portland
+Sacramento
+Seattle
+Phoenix
+Dallas
+Houston
+Nashville
+Cleveland
+Cincinnati
+Orlando
+Tampa
+Miami
+Hollywood
+Charlotte
+Raleigh
+Los Angeles
+Anaheim
+San Diego
+Reading
+Pittsburgh
+# Romanian towns guests come from (2026-11-29 evening: «Satu Mare» → "the big village"; Satu Mare is also
+# boosted in the Romanian recogniser, engine.CHURCH_PHRASES, and kept as written)
+Satu Mare
+Suceava
+Bistrița
+Oradea
+Arad
+Timișoara
+Cluj
