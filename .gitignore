@@ -36,6 +36,8 @@ data/propresenter/
 # Dev user data (settings.yaml, saved names) and agent worktrees
 user/
 .claude/worktrees/
+# preview servers: paths differ per machine, so each machine keeps its own
+.claude/launch.json
 
 # packaging/build_runtime.sh output
 build/
