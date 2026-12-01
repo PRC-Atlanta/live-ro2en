@@ -1,6 +1,6 @@
 """Live Remote: the toolbar app on the ProPresenter Mac (remote/). With `display.remote: true`
 the network server of the captions display (display.py, `display.port`) also answers
-/remote/*: Hide/Show, Hold, Song, Clear, Remove last and today's names & words, plus a
+/remote/*: Hide/Show, Hold, Song, Clear, Remove last, AI / Local, Live Voice on/off and today's names & words, plus a
 feed of what the toolbar shows. Its full view (app_view, /remote/app/) is the Live screen
 itself: start and stop, gain, mode and quality too. Setup, Settings and quitting stay on this Mac.
 
@@ -287,6 +287,15 @@ def add_routes(app, live):
         """The AI / Local knob (docs/live_voice_plan.md §15). Only the names (ai, catchup, local); never a key."""
         guard(request)
         code, payload = await run(live.set_engine, (await body(request)).get("engine"))
+        if code != 200:
+            return JSONResponse({k: payload.get(k) for k in ("error", "detail")}, status_code=code)
+        return live.remote_feed()
+
+    @app.post("/remote/voice")
+    async def voice(request: Request):
+        """Live Voice on or off: the switch of Settings → Live Voice, nothing else of its settings."""
+        guard(request)
+        code, payload = await run(live.set_voice, await flag(request))
         if code != 200:
             return JSONResponse({k: payload.get(k) for k in ("error", "detail")}, status_code=code)
         return live.remote_feed()

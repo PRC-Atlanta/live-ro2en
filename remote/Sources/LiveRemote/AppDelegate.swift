@@ -113,6 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let ai = f.ai, let sel = ai.selected else { NSSound.beep(); return }   // an older captions app
             if sel != "ai" && ai.available != true { NSSound.beep(); return }            // no key on the captions Mac
             body = ["engine": sel == "ai" ? "local" : "ai"]
+        case "voice":
+            guard let on = f.voice?.enabled else { NSSound.beep(); return }              // an older captions app
+            body = ["on": !on]
         default: body = [:]
         }
         client.send(action, body) { err in

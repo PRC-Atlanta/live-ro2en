@@ -225,7 +225,7 @@ final class ToolbarController {
         let defs: [(String, String, String, CGFloat)] = [
             ("pause", "eye", "Hide", 70), ("hold", "pause.fill", "Hold", 58), ("blank", "xmark.rectangle", "Clear", 58),
             ("retract", "arrow.uturn.backward", "Remove", 58), ("song", "music.note", "Song", 58),
-            ("engine", "cpu", "Local", 58),
+            ("engine", "cpu", "Local", 58), ("voice", "speaker.slash", "Voice", 58),
             ("names", "person.text.rectangle", "Names", 58), ("full", "macwindow", "Full", 58)]
         for (a, sym, t, w) in defs {
             let k = KeyButton(action: a, symbol: sym, title: t, width: w)
@@ -282,6 +282,20 @@ final class ToolbarController {
                 : ai?.available == true ? "Translator: Local. Click for AI."
                 : "AI needs an API key: add it in Settings on the captions Mac."
         }
+        // Live Voice on/off: lit while it is on, amber while it is on but not speaking as it should.
+        if let k = keys["voice"] {
+            let v = feed?.voice
+            let on = v?.enabled == true
+            let trouble = ["stopped", "starting", "behind"].contains(v?.state ?? "")
+            k.on = on
+            k.amberWhenOn = on && trouble
+            k.symbol = on ? "speaker.wave.2.fill" : "speaker.slash"
+            k.enabled = connected && v?.enabled != nil
+            k.toolTip = !connected || v?.enabled == nil ? nil
+                : !on ? "Live Voice is off. Click to turn it on."
+                : v?.state == "stopped" ? "Live Voice is on but has stopped. Click to turn it off; on again restarts it."
+                : "Live Voice is on. Click to turn it off."
+        }
         let (vText, vColor) = Look.voice(feed?.voice, short: vertical)
         voice.isHidden = vText.isEmpty
         voice.attributedStringValue = Theme.caps(vText, size: 9.5, color: vColor, weight: .semibold, tracking: 0.08)
@@ -330,7 +344,7 @@ final class ToolbarController {
         ks.orientation = v ? .vertical : .horizontal
         ks.spacing = 6
         ks.edgeInsets = v ? NSEdgeInsets(top: 8, left: 7, bottom: 8, right: 7) : NSEdgeInsets(top: 7, left: 8, bottom: 7, right: 8)
-        for a in ["pause", "hold", "blank", "retract", "song", "engine"] { if let k = keys[a] { ks.addArrangedSubview(k) } }
+        for a in ["pause", "hold", "blank", "retract", "song", "engine", "voice"] { if let k = keys[a] { ks.addArrangedSubview(k) } }
         let sep = Divider(vertical: !v)
         ks.addArrangedSubview(sep)
         if v { sep.widthAnchor.constraint(equalToConstant: 58).isActive = true } else { sep.heightAnchor.constraint(equalToConstant: 46).isActive = true }

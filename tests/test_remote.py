@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 import types
 
 import pytest
@@ -68,7 +69,7 @@ def test_every_route_needs_the_pin(rig):
     live, client, _ = rig
     for method, path in (("GET", "/remote/state"), ("POST", "/remote/pause"), ("POST", "/remote/blank"),
                          ("POST", "/remote/retract"), ("GET", "/remote/terms"), ("POST", "/remote/terms"),
-                         ("POST", "/remote/engine")):
+                         ("POST", "/remote/engine"), ("POST", "/remote/voice")):
         assert client.request(method, path, json={}).status_code == 401, path
         assert client.request(method, path, json={}, headers={"X-Live-Pin": "000000x"}).status_code == 401
         live._remote_fails.clear()                             # not the lockout's test
@@ -126,6 +127,27 @@ def test_the_remote_turns_the_ai_local_knob_and_never_sees_the_key(rig, monkeypa
     assert feed["ai"]["selected"] == "ai" and live.ai_selected() and "sk-ant" not in json.dumps(feed)
     feed = client.post("/remote/engine", json={"engine": "local"}, headers=pin).json()
     assert feed["ai"]["selected"] == "local" and not live.ai_selected()
+
+
+def test_the_remote_turns_live_voice_on_and_off(rig, monkeypatch):
+    live, client, pin = rig
+    applied = []
+    monkeypatch.setattr(live, "_voice_apply", lambda restart, fresh: applied.append(live.voice_enabled()))  # no real voice process
+    monkeypatch.setattr(live, "voice_model_ready", lambda: False)
+    r = client.post("/remote/voice", json={"on": True}, headers=pin)               # the voice is not downloaded
+    assert r.status_code == 409 and set(r.json()) == {"error", "detail"} and r.json()["error"] == "no_model"
+    assert not live.voice_enabled()
+    assert client.post("/remote/voice", json={"on": "yes"}, headers=pin).status_code == 400
+    monkeypatch.setattr(live, "voice_model_ready", lambda: True)
+    feed = client.post("/remote/voice", json={"on": True}, headers=pin).json()
+    assert feed["voice"]["enabled"] is True and live.voice_enabled()
+    feed = client.post("/remote/voice", json={"on": False}, headers=pin).json()    # off works with or without the model
+    assert feed["voice"]["enabled"] is False and not live.voice_enabled()
+    for _ in range(50):
+        if len(applied) == 2:
+            break
+        time.sleep(0.02)
+    assert len(applied) == 2                                                       # the voice process was told both times
 
 
 def test_names_and_words_go_to_today_and_can_be_kept(rig):

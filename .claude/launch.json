@@ -2,6 +2,34 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "live-app",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd '/Users/bentarcau/Code/Live RO2EN' && exec .venv-mt/bin/python src/live/app.py"
+      ],
+      "port": 8765,
+      "url": "http://127.0.0.1:8765"
+    },
+    {
+      "name": "ui-static",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd '/Users/bentarcau/Code/Live RO2EN/src/live' && exec python3 -m http.server 8790 --bind 127.0.0.1"
+      ],
+      "port": 8790
+    },
+    {
+      "name": "bench-player",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd '/Users/bentarcau/Code/Live RO2EN' && exec python3 scripts/serve_nocache.py 8791 logs/bench/runs"
+      ],
+      "port": 8791
+    },
+    {
       "name": "ui-mock",
       "runtimeExecutable": "/Users/prctranslation/Documents/RO2EN/.venv/bin/python",
       "runtimeArgs": ["-m", "http.server", "8791", "--bind", "127.0.0.1", "--directory", "src/live/ui"],

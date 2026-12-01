@@ -419,6 +419,7 @@ final class ShortcutsWindow: ThemedWindow {
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let names = [("pause", "Hide or show captions"), ("hold", "Hold the current caption"), ("blank", "Clear the big screen"),
                      ("retract", "Remove the last caption"), ("song", "Song on or off"), ("engine", "Translator: AI or Local"),
+                     ("voice", "Live Voice on or off"),
                      ("names", "Today's names & words")]
         for (a, t) in names {
             let k = NSTextField(labelWithString: m == .off ? "—" : HotKeys.label(a, m))
