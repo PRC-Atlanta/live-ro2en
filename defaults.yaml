@@ -56,7 +56,7 @@ live:
   translator: "nllb:nllb-200-distilled-1.3B"   # meets the 2 s target; quality option: "mlx:mlx-community/gemma-4-12B-it-qat-4bit"
                               # a profile may add translator_en_ro: another translator for English → Romanian
   profile: quality            # fast | quality (switchable on the control page)
-  context_s: 6.0              # each short chunk is recognised with the previous 6 s of audio (halves errors)
+  context_s: 7.0              # each short chunk is recognised with the previous 7 s of audio (6 s halved errors; 7 s: 6 % fewer again, bench 2026-12-01)
   lookahead_words: 0          # look-ahead (hold last word at mid-speech cuts): tested, breaks the 6 s ceiling for RO, no RO gain
   timed_commit: true          # Romanian words are committed by when they were heard; at a forced cut the audio past it is heard too (idea 25)
   commit_edge_s: 0.16         # ...and a word that ends this close to the end of the audio waits for the next chunk

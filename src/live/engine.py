@@ -690,7 +690,7 @@ class Engine:
         # short live chunks are transcribed with the previous context_s seconds of audio
         # (RO 11.3 -> 6.9 %, EN 10.3 -> 2.4 % WER vs Google; see DECISIONS.md)
         from context_stt import ContextSTT
-        ctx = float(cfg.get("context_s", 6.0))
+        ctx = float(cfg.get("context_s", 7.0))
         hold = int(cfg.get("lookahead_words", 1))
         # idea 25: words are committed by when they were heard, with the audio past a forced cut
         # heard too (the Romanian recogniser gives word times; Parakeet is stitched by text)
