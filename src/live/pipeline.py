@@ -16,6 +16,7 @@ import unicodedata
 
 import gate
 import guards
+import heard_names
 import names as namelist
 import overlap
 import paths
@@ -1150,6 +1151,22 @@ class PipelineMixin:
             pass
         return next((t for t in pool if isinstance(t, translate.NLLBTranslator)), None)
 
+    def _name_check(self, prev: str) -> dict:
+        """guards.check's idea-39 arguments: the saved and today's names, the piece before, and the
+        words never counted as an invented name (English words, the Bible names' English)."""
+        if not self.lc.get("name_check", True) or self.gloss is None:
+            return {}
+        names = list(getattr(self.gloss, "names", None) or [])
+        if not names:
+            return {}
+        common = getattr(self, "_name_common", None)
+        if common is None:
+            common = set(gate.lexicon()["en"])
+            for r in getattr(self.gloss, "rows", []):
+                common.update(guards._nfold(w) for w in re.findall(r"[^\W\d_]+", r.get("en", "")))
+            self._name_common = common
+        return {"names": names, "prev": prev, "common": common}
+
     def _input_fields(self, ev: dict) -> dict:
         """The input gain and level while the phrase was spoken (lifecycle._level_over)."""
         lvl = None
@@ -1229,13 +1246,82 @@ class PipelineMixin:
             self._gate_rows, self._gate_name_set = rows, gate.names_from(rows)
         return self._gate_name_set
 
+    # --- names the service teaches (idea 2, 2026-11-29 evening; heard_names.py) -------------------
+    def _heard(self) -> "heard_names.Heard":
+        h = getattr(self, "_heard_names", None)
+        if h is None:
+            h = self._heard_names = heard_names.Heard()
+        return h
+
+    def _learn_welcome(self, text: str, info: dict) -> None:
+        """«fratele [title] Name Surname»: boosted and kept as written for the rest of the service."""
+        if not self.lc.get("learn_names", True) or getattr(self, "gloss", None) is None:
+            return
+        new = heard_names.welcome_names(text, gate.lexicon()["ro"])
+        if new and self._heard().add_welcome(new):
+            info["names_learned"] = new
+            self.gloss.heard_names = list(self._heard().welcome)
+            self._push_heard()
+
+    def _learn_passage(self, tr, info: dict) -> None:
+        """An announced book + chapter: its names join the boost and the near-miss repair (computed
+        in a thread: the first call reads the whole Bible once, ~0.4 s)."""
+        if not self.lc.get("learn_names", True):
+            return
+        holder = tr
+        trs = getattr(tr, "trs", None)
+        if isinstance(trs, dict):
+            holder = trs.get(("ro", "en"), tr)
+        rd, mt = getattr(holder, "reading", None), getattr(holder, "verses", None)
+        ref = getattr(rd, "ref", None)
+        if not getattr(rd, "announced", False) or ref is None or getattr(ref, "book", None) is None \
+                or not getattr(ref, "chapter", None) or getattr(mt, "bible", None) is None:
+            return
+        bk = next((i + 1 for i, x in enumerate(scripture.BOOKS) if x is ref.book), None)
+        key = (bk, ref.chapter)
+        if bk is None or key in self._heard()._seen_refs:
+            return
+        self._heard()._seen_refs.add(key)
+
+        def work(bible=mt.bible):
+            try:
+                names = heard_names.passage_names(bible, bk, ref.chapter)
+                self._heard()._seen_refs.discard(key)
+                if names and self._heard().add_passage(names, key):
+                    self._log_event({"event": "names_passage", "ref": f"{bk} {ref.chapter}", "names": names}) \
+                        if hasattr(self, "_log_event") else None
+                    self._push_heard()
+            except Exception as e:                      # noqa: BLE001  names are a help, never a failure
+                print(f"names: passage not learned ({type(e).__name__}: {e})", file=sys.stderr)
+        threading.Thread(target=work, name="passage-names", daemon=True).start()
+        info["passage_names"] = key
+
+    def _push_heard(self) -> None:
+        """The boost list of the running engine: today's and saved names + what the service taught."""
+        if hasattr(self, "_apply_lists"):               # settings.py: the whole list, words included
+            try:
+                self._apply_lists()
+                return
+            except Exception:                           # noqa: BLE001  fall back to the boost alone
+                pass
+        eng = getattr(self, "engine", None)
+        if eng is None or eng.poll() is not None:
+            return
+        ro = list(dict.fromkeys(list(self.cfg.get("ro_names") or []) + self._heard().boost()))
+        try:
+            eng.stdin.write(json.dumps({"cmd": "keywords", "ro": ro}) + "\n")
+            eng.stdin.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+
     def _repair_names(self, text: str, lang: str, info: dict) -> str:
         """The Romanian recogniser's near-misses of today's names, back to the name (idea 2):
         'familia Pha' → 'familia Puha', 'Drago' → 'Dragoș'; logged as `names_fixed`."""
         if lang != "ro" or getattr(self, "gloss", None) is None:
             return text
-        text, fixed = namelist.repair_ro(text, namelist.ro_names(self.gloss), gate.lexicon()["ro"],
-                                           gate.lexicon()["names"])
+        heard = getattr(self, "_heard_names", None)        # idea 2: the announced passage's names
+        text, fixed = namelist.repair_ro(text, namelist.ro_names(self.gloss) + (heard.passage if heard else []),
+                                           gate.lexicon()["ro"], gate.lexicon()["names"])
         if fixed:
             info["names_fixed"] = [list(f) for f in fixed]
         return text
@@ -1425,6 +1511,8 @@ class PipelineMixin:
             return
         src_info.update(trimmed)
         src_text = self._repair_names(src_text, lang, src_info)
+        if lang == "ro":
+            self._learn_welcome(src_text, src_info)
         src_text = self._repair_phrases(src_text, lang, src_info)
         src_text = self._repair_numbers(ev, src_text, lang, src_info)
         if lang == "ro":
@@ -1502,13 +1590,14 @@ class PipelineMixin:
         # lack nothing"); the other parts of the same phrase still are
         if not verse:
             translation, guard = guards.check(tr, src_text, " ".join(o for o in out if o),
-                                              lang, tgt, self.gloss, fallback=self._guard_fallback())
+                                              lang, tgt, self.gloss, fallback=self._guard_fallback(),
+                                              **self._name_check(prev_piece))
         else:
             guard = {}
             for i, (p, o) in enumerate(zip(parts, out)):
                 if o and not is_verse[i]:
                     out[i], g = guards.check(tr, p, o, lang, tgt, self.gloss,
-                                             fallback=self._guard_fallback())
+                                             fallback=self._guard_fallback(), **self._name_check(prev_piece))
                     guard = guard or g
             # idea 3 (2026-11-15): a verse matched one part late starts with the part before it, which
             # the translator already did: "He said, “I am the door, I am the door. If anyone enters…"
@@ -1519,6 +1608,25 @@ class PipelineMixin:
                     if kept != out[i - 1]:
                         src_info.setdefault("verse_dropped", []).append(out[i - 1])
                         out[i - 1] = kept
+            # idea 3 (2026-11-29 evening): from its first matched word a verse caption is the published
+            # text only. The speaker's own rendering of the verse's first words before it goes, and the
+            # published words take its place ("You you he who comes" → "“Are you he who comes", Luke 7:19);
+            # a lead-in ("And the Lord Jesus says to him:") goes when the verse has its own speech tag.
+            if self.lc.get("verse_leftover", True):
+                for i in range(1, len(out)):
+                    if not is_verse[i] or not out[i]:
+                        continue
+                    j = next((q for q in range(i - 1, -1, -1) if out[q]), None)
+                    if j is None or is_verse[j]:
+                        continue
+                    if translate.speech_tag(out[i], tgt) and translate.lead_in(out[j]):
+                        src_info.setdefault("verse_dropped", []).append(out[j])
+                        out[j] = ""
+                        continue
+                    got = translate.verse_leftover(out[j], out[i], vlogs[i].get("lead", ""))
+                    if got is not None:
+                        src_info.setdefault("verse_dropped", []).append(out[j][len(got[0]):].strip())
+                        out[j], out[i] = got
             translation = " ".join(o for o in out if o)
         # a verse matched one piece late (Daniel 3:18): its caption starts with the previous
         # phrase's last part, so it replaces that phrase's caption, keeping the parts before
@@ -1538,10 +1646,12 @@ class PipelineMixin:
             translation = " ".join(keep + [translation])
             src_info["replaced_prev"] = " ".join(last_out)
         if lang == "ro" and tgt == "en" and not verse and self.lc.get("pronoun_check", True):
-            fixed = guards.lower_people(translation, src_text, prev_piece)
+            fixed = guards.lord_asks(guards.lower_people(translation, src_text, prev_piece), src_text)
             if fixed != translation:                    # idea 11: You/He for a person, no God word near
                 src_info["pronouns_lowered"] = translation
                 translation = fixed
+        if lang == "ro":
+            self._learn_passage(tr, src_info)
         if guards.odd_figures(src_text):                # "1.271701 milion": never shown as a figure
             translation = guards.hide_odd(src_text, translation)
             src_info["odd_figure"] = True

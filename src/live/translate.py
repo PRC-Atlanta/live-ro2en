@@ -146,7 +146,9 @@ _NOT_SURNAME = {"hristos", "cristos", "domnul", "dumnezeu", "botezatorul", "apos
                 "profetul", "sfantul", "duhul", "imparatul"}
 
 
-_TITLE_NAME_RE = re.compile(rf"\b(?:[Ff]rate(?:le|lui)?|[Ss]ora|[Ss]orei)\s+({_CAP})\b(?!\s+{_CAP})")
+_TITLE_NAME_RE = re.compile(rf"\b(?:[Ff]rate(?:le|lui)?|[Ss]ora|[Ss]orei)\s+"
+                            rf"(?:(?:pastor|prezbiter|diacon|predicator|evanghelist|păstor)\w*,?\s+)?"   # «fratele pastor Iosif»
+                            rf"({_CAP})\b(?!\s+{_CAP})")
 _NAME_PAIR_RE = re.compile(rf"(?<![.!?]\s)(?<!^)\b({_CAP})\s+({_CAP})\b")
 _LIST_BEFORE_RE = re.compile(rf"\b({_CAP})\s*,\s*$")
 
@@ -250,6 +252,75 @@ def around_verse(around: str, caption: str) -> str:
     return "" if len(words & _gist(caption)) >= 0.4 * len(words) else around
 
 
+# --- a verse caption next to the speaker's leftover words (idea 3, 2026-11-29 evening) ---------------
+_SPEECH_TAG = {
+    "en": re.compile(r"^\W*(?:(?:And|Then|So)\s+)?(?:Jesus|He|She|They|The Lord|God|[A-Z][a-z]+)\b(?:\s+[\w’']+){0,3}?\s+"
+                     r"(?:said|says|answered|replied|asked|told)\b"),
+    "ro": re.compile(r"^\W*(?:(?:Și|Atunci|Dar)\s+)?(?:Isus|El|Ea|Ei|Domnul|Dumnezeu|[A-ZĂÂÎȘȚ][a-zăâîșț]+)\b(?:\s+\S+){0,3}?\s+"
+                     r"(?:a\s+zis|i-a\s+zis|le-a\s+zis|a\s+răspuns|zice|spune|a\s+întrebat)\b"),
+}
+_LEAD_IN = re.compile(r"(?:\b(?:says?|said|tells?|told|answered|asks?|asked|spune|zice|zis|răspuns)\b[^.!?]{0,25})?:\s*$|"
+                      r"\b(?:says?|said|tells?|told|answered|spune|zice|a\s+zis)\b(?:\s+(?:to\s+)?(?:him|her|them|lui|le|îi|i))?[,:]?\s*$",
+                      re.I)
+_TAIL_BREAK = re.compile(r"[,;:.!?…](?=\s)")
+_TAG_HEAD = re.compile(r"^\W*(?:(?:And|So|Then)\s+)?(?:he|she|it|they|Jesus|the Lord|God)\s+(?:says|said|tells|told)"
+                       r"(?:\s+(?:to\s+)?(?:him|her|them))?[,:]?\s+", re.I)
+
+
+def speech_tag(caption: str, lang: str = "en") -> bool:
+    """The verse caption starts with its own speech tag ("Jesus said to him, “Receive your sight.")."""
+    pat = _SPEECH_TAG.get(lang)
+    return bool(pat and pat.search(caption))
+
+
+def lead_in(text: str) -> bool:
+    """The speaker's words end by announcing a quote ("And the Lord Jesus says to him:")."""
+    return bool(_LEAD_IN.search(text.strip()))
+
+
+_G4_STOP = {"one", "will", "shall", "would", "can", "could", "been", "being", "here", "there", "then", "whom", "whose",
+            "voi", "fi", "este", "era", "acela", "aceea", "acum"}
+
+
+def _g4(text: str) -> set[str]:
+    return {fold_diacritics(fix_cedilla(w.lower()))[:4] for w in re.findall(r"[^\W\d_]{3,}", text)
+            if w.lower() not in _FILLER and w.lower() not in _G4_STOP}
+
+
+def verse_leftover(prev: str, caption: str, lead: str = "") -> tuple[str, str] | None:
+    """(the speaker's words to keep, the caption) when the end of `prev` (after its last break, a
+    leading "He says" kept) is the speaker's own rendering of the verse's first words: «…ucenicii
+    săi, Tu ești» | the verse → "…His disciples, You you he who comes" (Luke 7:19), "blessed is the one
+    who I will not be a no occasion for stumbling" (Luke 7:23), "He says when you turn to God when once
+    you have turned again" (Luke 22:32). Only for a caption that starts mid-sentence; None when there
+    is nothing to take out."""
+    if not prev.strip() or not (lead or caption.lstrip("“‘\"« ")[:1].islower()):
+        return None
+    cuts = [m.end() for m in _TAIL_BREAK.finditer(prev.rstrip())]
+    k = cuts[-1] if cuts else 0
+    head, tail = prev[:k], prev[k:]
+    tag = _TAG_HEAD.match(tail)
+    if tag:
+        head, tail = head + tail[:tag.end()], tail[tag.end():]
+    if not tail.strip():
+        return None
+    words = _g4(tail)
+    # more than half of its words in the verse (Ez 3:18's "If I say to the wicked," before "‘O wicked man,
+    # you will surely die" of Ez 33:8 stays: «say» is not in it)
+    if not (len(tail.split()) <= 2 or (words and len(words & _g4(lead + " " + caption)) > 0.5 * len(words))):
+        return None
+    head = head.rstrip()
+    if tag and not re.search(r"[,:;.!?]$", head):
+        head += ","
+    if lead:
+        joined = lead.strip()
+        if head and not re.search(r"[.!?:]\W*$", head) and not tag and joined[:1].isupper() \
+                and not re.match(r"[“‘\"«]|I\b|God\b|Lord\b|Jesus\b", joined):
+            joined = joined[:1].lower() + joined[1:]
+        caption = joined + " " + caption.lstrip()
+    return head, caption
+
+
 def _wordlist(text: str) -> list[str]:
     return [fold_diacritics(fix_cedilla(w.lower())) for w in re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text)]
 
@@ -307,8 +378,15 @@ def keep_persons(text: str, out: str, glossary) -> str:
         if rest:
             out = re.sub(rf"\b{re.escape(en)}(?=\s+{re.escape(rest[0])}\b)", first, out)
         else:
-            out = re.sub(rf"\b(brother|sister|Brother|Sister)\s+{re.escape(en)}\b", rf"\1 {first}", out)
+            out = re.sub(rf"\b(brother|sister|Brother|Sister)((?:\s+(?:pastor|elder|deacon|preacher|evangelist),?)?)\s+"
+                         rf"{re.escape(en)}\b", rf"\1\2 {first}", out)
             out = re.sub(rf"\b{re.escape(en)}(?=,\s+[A-ZĂÂÎȘȚ])", first, out)   # «pe Moise, Ilie <surname>»
+            # every «Ilie» of the source is a person («cu fratele Iulian, cu fratele Ilie» → "with brother
+            # Iulian, with Elijah", 2026-11-29 evening): no Elijah is meant anywhere in it
+            said = re.findall(rf"\b{re.escape(first)}\b", text)
+            cued = _TITLE_NAME_RE.findall(text) + [m.group(1) for m in _PERSON_RE.finditer(text)]
+            if said and len(said) <= sum(1 for c in cued if c == first):
+                out = re.sub(rf"\b{re.escape(en)}\b", first, out)
     return out
 
 
@@ -446,7 +524,8 @@ class Glossary:
 
     def keep_names(self, src: str) -> list[str]:
         """The kept names mentioned in the text."""
-        return namelist.mentioned(src, self.names)
+        return namelist.mentioned(src, self.names + [n for n in getattr(self, "heard_names", None) or []
+                                                     if n not in self.names])   # idea 2: learned in the welcome
 
     def adherence(self, src: str, out: str, src_lang: str = "ro") -> tuple[int, int]:
         """(n_terms_in_source, n_rendered_as_glossary_prefers)."""
@@ -659,7 +738,26 @@ def en_ro_glossary(src: str, out: str) -> str:
     if not _SIR_EN.search(src):
         o = re.sub(r"\s*,\s*domnule\b|\bdomnule\s*,\s*", "", o)
         o = re.sub(r"\s+([.!?])", r"\1", o)
+    # 2026-11-29 evening: "take for granted" → «să le luăm de bună», «o ia de bun», «drept cert»;
+    # "unanswered prayers" → «rugăciuni neînsărcinate»; "our health begins to fail us" → «să ne afecteze»
+    if _GRANTED_EN.search(src):
+        o = _GRANTED_RO.sub(lambda m: (m.group(1) or "") + _TAKE_RO.get(m.group(2).lower(), m.group(2))
+                            + (m.group(3) or "") + " de la sine înțeles", o)
+    if re.search(r"\bunanswered\s+prayers?\b", src, re.I):
+        o = re.sub(r"\b(rugăciuni(?:le)?|rugăciune(?:a)?)\s+(?!fără\b)[a-zăâîșț]+", r"\1 fără răspuns", o)
+    if re.search(r"\bfails?\s+(?:us|you|them|me|him|her)\b|\bfailing\s+(?:us|you|them|me)\b", src, re.I):
+        o = re.sub(r"\bsă\s+(ne|vă|îi|mă|te|îl|o)\s+(?:afecteze|dezamăgească|eșueze|cedeze|părăsească)\b",
+                   r"să \1 lase", o)
+        o = re.sub(r"\b(ne|vă|îi|mă|te|îl|o)\s+(?:afectează|dezamăgește|eșuează)\b", r"\1 lasă", o)
     return o
+
+
+_GRANTED_EN = re.compile(r"\b(?:take|takes|taking|took|taken)\b[^.!?]{0,40}\bfor\s+granted\b", re.I)
+_TAKE_RO = {"luăm": "considerăm", "ia": "consideră", "iei": "consideri", "luați": "considerați", "lua": "considera",
+            "luat": "considerat", "iau": "consideră", "luam": "consideram", "luăm.": "considerăm"}
+_GRANTED_RO = re.compile(r"(\b(?:(?:le|o|îl|îi|i|ne|vă|l)\s*-?\s*)?)\b(luăm|ia|iei|luați|lua|luat|iau|luam)\b"
+                         r"((?:\s+(?:niciodată|mereu|totul|lucrurile|asta|aceasta|acestea|ca))*)\s+(?:de\s+bun[ăe]?|drept\s+cert[ăe]?|"
+                         r"de\s+la\s+sine|ca\s+fiind\s+de\s+la\s+sine\s+înțeles)\b", re.I)
 
 
 def nllb_ro_fix(src: str, out: str) -> str:
@@ -698,7 +796,7 @@ SYSTEM = {
                    "«domnul din …» are a man (sir, Mr., the gentleman), never the Lord. A question «Nu este …?» "
                    "stays a question (Isn't it …?). Bible figures "
                    "keep their English Bible names; other people's names stay exactly as written, also when "
-                   "they are a Bible name with a surname (fratele Ilie Puha = brother Ilie Puha). "
+                   "they are a Bible name with a surname (fratele Ilie Rădulescu = brother Ilie Rădulescu). "
                    "Output only the English translation, nothing else."),
     ("en", "ro"): ("You are a live interpreter for a Romanian evangelical church service. Translate the "
                    "English speech into natural Romanian with correct diacritics (ă â î ș ț). "

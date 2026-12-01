@@ -650,10 +650,12 @@ class SettingsMixin:
                                                 term_spellings(self.session_terms))
         words = list(dict.fromkeys(self.user_keywords() + self._session_words()))
         ro = self.cfg["ro_names"] = namelist.ro_names(self.gloss)
+        heard = getattr(self, "_heard_names", None)          # idea 2: what this service taught
+        boost = list(dict.fromkeys(ro + (heard.boost() if heard is not None else [])))
         eng = getattr(self, "engine", None)
         if eng is not None and eng.poll() is None:
             try:
-                eng.stdin.write(json.dumps({"cmd": "keywords", "words": words, "ro": ro}) + "\n")
+                eng.stdin.write(json.dumps({"cmd": "keywords", "words": words, "ro": boost}) + "\n")
                 eng.stdin.flush()
             except (OSError, ValueError):
                 pass                               # the engine is exiting; the next start has them

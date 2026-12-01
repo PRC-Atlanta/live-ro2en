@@ -280,12 +280,19 @@ class Match:
     near: bool = False           # found through an announced reference or the previous match
     replace_prev: bool = False   # the caption starts with the previous piece's words: show it in
     #                              place of the previous caption (the verse was not matched there)
+    lead: str = ""               # the published words from the start of its sentence to the caption's
+    #                              first word, when the caption starts mid-sentence (idea 3, 2026-11-29)
+    inside: bool = False         # the piece is more words of the verse just captioned (idea 3)
 
     def log(self) -> dict:
         d = {"ref": self.ref, "score": self.score, "words": self.words, "near": self.near}
         if self.replace_prev:
             d["replace_prev"] = True
-        if not self.caption:
+        if self.lead:
+            d["lead"] = self.lead
+        if self.inside:
+            d["inside"] = True
+        if not self.caption and not self.inside:
             d["held"] = True
         return d
 
@@ -297,6 +304,8 @@ def shown(m: "Match") -> bool:
     Corinthians 9:27 at 0.7) — bench on the corrected sermons, 2026-10-26. Real readings with
     recognition errors still match at 0.85-0.86 (Daniel 3:18). A held piece (no
     caption yet) is translated too: the next one may not qualify, and its words would be lost."""
+    if m.inside:
+        return True
     return bool(m.caption) and not m.before and not m.after and m.score >= SHOW_QUALITY
 
 
@@ -435,6 +444,7 @@ class Matcher:
         self.n = 0                # pieces seen
         self.recent: dict = {}    # verse -> (target words captioned up to, piece number)
         self.last_span = None     # (first verse, last verse) of the caption just made
+        self.shown_words: list[str] = []   # the caption just made, its lead included (idea 3)
 
     def _near(self, ref) -> list[tuple[int, int]]:
         """Verse ranges (first, last) of the announced reference and of the passage just matched."""
@@ -453,6 +463,21 @@ class Matcher:
             a, z = self.lock
             out.append((max(0, a - 1), min(len(b.refs) - 1, z + NEAR_VERSES)))
         return out
+
+    def _book(self, ref) -> tuple[int, int] | None:
+        """(first verse, last verse) of the announced reference's book."""
+        if ref is None or getattr(ref, "book", None) is None:
+            return None
+        bk = next((i + 1 for i, x in enumerate(scripture.BOOKS) if x is ref.book), None)
+        if bk is None:
+            return None
+        a = self.bible.index.get((bk, 1, 1))
+        if a is None:
+            return None
+        z = a
+        nxt = self.bible.index.get((bk + 1, 1, 1))
+        z = (nxt - 1) if nxt is not None else len(self.bible.refs) - 1
+        return a, z
 
     @staticmethod
     def _global(st: Stream, w: list[str]) -> list[int]:
@@ -497,18 +522,22 @@ class Matcher:
             return None
         next_src = self.next_src
         saved = (self.done, self.next_src, self.lock, self.lock_left)
-        recent = dict(self.recent)
+        recent, shown_words = dict(self.recent), list(self.shown_words)
         self.pending_tail = None
         out = self._find(text, piece, hist, src, tgt, ref, prev_n, prev_verse)
         if out is None and next_src is not None and prev_verse:
             out = self._continues(piece, next_src)      # "Și iată.": held for the next caption
+        if (out is None or not out.caption) and prev_verse and self.lock is not None:
+            out = self._inside(text, piece, next_src, tgt) or out
         if out is not None and out.caption and len(out.caption.split()) < SHORT_CAPTION \
-                and not self._in_ref(ref):
+                and not out.inside and not self._in_ref(ref):
             out.caption = ""                            # "feet yet." for the stutter «picioare nuț» (2026-11-08)
         if out is not None and not shown(out):
             self.done, self.next_src, self.lock, self.lock_left = saved
             out = None                                  # translated as usual, as if never matched
-            self.pending_tail, self.recent = None, recent
+            self.pending_tail, self.recent, self.shown_words = None, recent, shown_words
+            if prev_verse and self.lock is not None:
+                out = self._inside(text, piece, next_src, tgt)
         self.prev_verse = out is not None
         self.tail, self.pending_tail = self.pending_tail, None
         return out
@@ -542,7 +571,12 @@ class Matcher:
         found = []
         for st in self.bible.streams[src]:
             regions = [(int(st.first[a]), int(st.first[z + 1]), True) for a, z in self._near(ref)]
-            regions += [(max(0, p - 8), p + len(w) + 24, False) for p in self._global(st, w)]
+            # a region found by its words in the announced book is near too: the chapter heard may be
+            # wrong («Iov … capitolul 4» for 42, 2026-11-29, idea 3)
+            book = self._book(ref)
+            regions += [(max(0, p - 8), p + len(w) + 24,
+                         book is not None and book[0] <= int(st.verse[min(p + len(w) // 2, len(st.keys) - 1)]) <= book[1])
+                        for p in self._global(st, w)]
             for lo, hi, near in regions:
                 cand = self._judge(st, w, h, lo, align(w, st.keys[lo:min(hi, len(st.keys))]), near)
                 if cand is not None:
@@ -576,6 +610,60 @@ class Matcher:
         b = self.bible
         v = int(st.verse[min(at, len(st.keys) - 1)])
         return Match(b.name(v, v), 1.0, len(piece), "", near=True)
+
+    def _inside(self, text, piece, next_src, tgt: str) -> Match | None:
+        """A piece right after a verse caption whose words are all the same verse's (idea 3,
+        2026-11-29): «Duceți-vă și spuneți lui Ioan, ce ați văzut și ce ați» | «auzit?» gave
+        "“Go and tell John the things which you have seen" + the translator's "heard?"; «…o veți auzi»
+        after Neh 4:20's caption "you will hear." The verse's published words that come next, up to their
+        break, are its caption (when they come within a few words); otherwise it is shown as nothing
+        (the published text already said it)."""
+        if self.lock is None or not 0 < len(piece) <= 8 or self.bible is None:
+            return None
+        first = text.lstrip(" \"„“«([-–—")[:1]
+        if not first.islower():
+            return None                                 # a sentence of the speaker's own («Ce ați văzut?»)
+        if not any(content(k, self.lang or "ro") for k, *_ in piece):
+            return None
+        if next_src is None:
+            return None
+        b = self.bible
+        st, at = next_src
+        va, vz = self.lock
+        hi = int(st.first[min(vz + 2, len(st.first) - 1)])
+        keys = [st.keys[q] for q in range(at, hi)]      # the verse's words not captioned yet: never a
+        #                                                 repeat of what was («…să nu.» said again)
+        own = [k for k, *_ in piece if content(k, st.lang)]
+        if not own or any(max((sim(k, x) for x in keys), default=0) < MIN_SIM for k, *_ in piece):
+            return None                                 # every word of it, not only the content words
+        last = max(at + next(q for q, x in enumerate(keys) if sim(k, x) >= MIN_SIM) for k in own)
+        self.next_src = (st, last + 1)
+        said = {k for k, *_ in piece if content(k, st.lang)}
+
+        def linked(got: set) -> int:
+            return sum(any(b.lexicon.get((a, c) if st.lang == "ro" else (c, a), 0) >= MIN_DICE or sim(a, c) >= MIN_SIM
+                           for c in got) for a in said)
+        shown = {k for x in self.shown_words for k, *_ in words(x, tgt)}
+        caption = None
+        if linked(shown) * 2 >= len(said):
+            caption = ""                                # already on screen (Neh 4:20's "Wherever you hear")
+        elif self.done is not None:
+            v, t0 = self.done
+            ws, _, _ = _target(b.text[tgt][v], tgt)
+            lim = min(len(ws), t0 + 2 * len(piece) + 6)
+            for end in [q + 1 for q in range(t0, lim) if _BREAK.search(ws[q][-1:])] + ([len(ws)] if lim == len(ws) else []):
+                if end > t0 and linked({k for x in ws[t0:end] for k, *_ in words(x, tgt)}) * 2 >= len(said):
+                    caption = display(" ".join(ws[t0:end]), tgt)   # the published words that say it
+                    if re.search(r"[.!?]\W*$", text.strip()):
+                        caption = re.sub(r"[,;:—–]$", ".", caption)
+                    self.done = (v, end)
+                    self.recent[v] = (max(end, self.recent.get(v, (0, 0))[0]), self.n)
+                    break
+        if caption is None:
+            return None                                 # neither shown nor next: the translator, as before
+        self.shown_words = self.shown_words + caption.split()
+        self.lock_left = KEEP_LOCK
+        return Match(b.name(va, vz), 1.0, len(own), caption, near=True, inside=True)
 
     @staticmethod
     def _into(text, piece, m: dict, h: int, src: str) -> bool:
@@ -652,7 +740,7 @@ class Matcher:
         ahead = None
         if i1 == len(piece) - 1 and 0 < vhi - 1 - p1 <= TAIL_WORDS and int(st.verse[vhi - 1]) == int(st.verse[p1]):
             ahead, p1 = (st, p1 + 1, vhi), vhi - 1
-        out, done, ends, shown_to = [], self.done, False, []
+        out, done, ends, shown_to, lead_ws = [], self.done, False, [], []
         after_text = text[piece[i1][2]:]
         stops = i1 == len(piece) - 1 and bool(re.match(r"\s*[,;:.!?…]", after_text) or not after_text.strip())
         for v in range(va, vz + 1):
@@ -709,6 +797,12 @@ class Matcher:
                 if lead_cut is not None and not any(s <= i < e and t0 <= j < lead_cut for i, j, _ in cands):
                     t0 = lead_cut
             if t1 > t0:
+                if v == va and not redo and ws[t0][:1].islower():
+                    # the caption starts mid-sentence: its sentence's first published words, which the
+                    # pipeline puts back in place of the speaker's leftover words for them (idea 3)
+                    fl = max([q for q in range(1, t0 + 1) if _END.search(ws[q - 1])], default=0)
+                    fl = max([q for q in range(fl, t0) if ws[q][:1] in "“‘\"«"], default=fl)
+                    lead_ws = ws[fl:t0] if 0 < t0 - fl <= 12 else []
                 out.append(" ".join(ws[t0:t1]))
                 done = (v, t1)
                 shown_to.append((v, t1))
@@ -722,6 +816,8 @@ class Matcher:
         self.next_src = (st, p1 + 1)
         self.pending_tail = ahead
         self.last_span = (va, vz)
+        self.shown_words = (" ".join(lead_ws) + " " + caption).split()   # this caption only: an earlier
+        #                                                 verse's "overcome" made «și i-ați biruit» (1 John 4:4) nothing
         for v, t1 in shown_to:
             self.recent[v] = (max(t1, self.recent.get(v, (0, 0))[0]), self.n)
         before = text[:piece[i0][1]].strip(" ,;:-–—") if i0 else ""
@@ -734,4 +830,4 @@ class Matcher:
         if 0 < i0 < 3 and before and None not in edge(lead, vlo, vhi):
             before = ""
         return Match(b.name(va, vz), m["quality"], m["words"], caption, "" if redo else before, after,
-                     m["near"], replace_prev=redo)
+                     m["near"], replace_prev=redo, lead=display(" ".join(lead_ws), tgt) if lead_ws else "")

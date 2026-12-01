@@ -121,7 +121,14 @@ CHURCH_PHRASES = ["slăvit să fie Domnul", "slăviți să fie", "lăudat să fi
                   "chioșc", "bun venit",
                   # «Macon, Georgia» → «Make în Gheorghiță» (a saved first name): where we live, said in Romanian
                   # too. The rest of the places list (keywords_en.txt) is English only: see there.
-                  "Georgia", "Atlanta"]
+                  "Georgia", "Atlanta",
+                  # 2026-11-29 evening: «s-a comparat» heard «s-a cumpărat» → "was bought directly by God" (Job
+                  # 42), «inimii dumitale» → «inimidale», «olog» → «o log», «îți capeți vederea» → «scapeți»,
+                  # «dau împătrit» → «dau în p.», «Satu Mare» → "the big village" (idea 2)
+                  # («s-a comparat cu» was boosted too: it pulled «s-ar fi» to «s-a fi» and «s-au» to «s-a» in
+                  # br-random-1, WER 4.54 → 4.58 %; phrase_repair mends «s-a cumpărat … cu Dumnezeu» instead)
+                  "inima dumitale", "inimii dumitale", "olog", "ologul",
+                  "îți capeți vederea", "împătrit", "Satu Mare"]
 
 class NemoSTT:
     """NeMo hybrid TDT/CTC model called directly: preprocessor + encoder on the Apple GPU

@@ -154,3 +154,12 @@ Anaheim
 San Diego
 Reading
 Pittsburgh
+# Romanian towns guests come from (2026-11-29 evening: «Satu Mare» → "the big village"; Satu Mare is also
+# boosted in the Romanian recogniser, engine.CHURCH_PHRASES, and kept as written)
+Satu Mare
+Suceava
+Bistrița
+Oradea
+Arad
+Timișoara
+Cluj

@@ -132,6 +132,27 @@ _RULES = [
     (re.compile(r"\bîn\s+viață\s+(ține)\b", re.I), r"în veac \1", "god"),
     # «Mar sera», «Marsera», «Marți sera»: Tuesday evening (the prayer meeting)
     (re.compile(r"\bMar(?:ți|ti)?\s*,?\s*sera\b|\bMarsera\b|\bMar\s+seara\b"), "Marți seara", None),
+    # «Mari seara» (2026-11-29 evening, 19:16 → "Tonight … prayer at 7:30"): «Mari» is no day; only before
+    # «seara» / «sera» and capitalised or at a sentence start (never «mari» = big)
+    (re.compile(r"(?:(?<=^)|(?<=[.!?]\s))Mari\s+(?:seara|sera)\b|\bMari\s+(?:seara|sera)\b(?=[^.!?]{0,60}\b(?:rugăciune|ora|ne\s+întâlnim))"),
+     "Marți seara", None),
+    # «Copiii de la Sandiscul» (Sunday school, said in English, 18:16:47 → "the children from Sandiscul")
+    (re.compile(r"\bSand[ei]?s(?:c|k)(?:ul|u|ului)?\b", re.I), "Sunday school", None),
+    # «un ora 11» (la ora 11, 19:39:48: "ended at one o'clock | 11"): «un ora» is never Romanian
+    (re.compile(r"\bun\s+ora(?=\s*(?:\d|$|[.,]))", re.I), "la ora", None),
+    # «Domnul Francisurori» (fraților și surorilor, 19:45:05 → "Mr. Francisurori")
+    (re.compile(r"\bFra\w{0,6}sur(?:ori|orilor)\b", re.I), "fraților și surorilor", None),
+    # «în interiorul inimidale» (inimii dumitale, 19:31:37 → "inside the immediate")
+    (re.compile(r"\binimi{1,2}dale\b", re.I), "inimii dumitale", None),
+    # «acesta o log» (olog, the lame man at the Beautiful gate, 19:30:01): «log» is no Romanian word
+    (re.compile(r"\b(acest(?:a|ui)?|un|acel(?:a)?|omul|săracul)\s+o\s+log\b", re.I), r"\1 olog", None),
+    # «îți scapeți vederea» (îți capeți vederea, 19:25:35 → "you change your vision")
+    (re.compile(r"\b(îți|să-ți|ți-ai|să-mi|îmi|și-a)\s+s?capeți\s+vederea\b", re.I), r"\1 capeți vederea", None),
+    (re.compile(r"\bscapeți\s+vederea\b", re.I), "capeți vederea", None),
+    # «când el s-a cumpărat direct cu Dumnezeu» (s-a comparat, Job 42, 19:29:13): only with whom he was
+    # compared after it («s-a cumpărat cu bani» stays)
+    (re.compile(r"\b(s-a|se|te|mă|ne)\s+cumpăra(t|i|m)?\b(?=(?:\s+\w+)?\s+cu\s+(?:Dumnezeu|Domnul|prietenii|ceilalți|alții|el|ea|fratele|sora|mine|tine)\b)", re.I),
+     lambda m: m.group(1) + " compara" + (m.group(2) or ""), None),
     # «Bine, ar fi toată viața noastră…» (it would be good if…): the recogniser's comma made it "Well, …"
     (re.compile(r"(^\W*|[.!?]\s+)(Bine),\s+(ar\s+(?:fi|trebui))\b"), r"\1\2 \3", None),
     # «hranatare», «hrana tare», and «rana ta(re)» next to «lapte» (1 Cor 3:2, Heb 5:12)
