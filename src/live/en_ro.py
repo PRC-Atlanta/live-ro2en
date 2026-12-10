@@ -65,6 +65,9 @@ def bible_names(text: str, names=(), prev: str = "") -> str:
     if not _CAP.search(text):
         return text
     table, keep, lex = persons(), _protected(names), gate.lexicon()
+    exact = {w for n in names or () for w in re.findall(r"[^\W\d_]+", n)}
+    # a saved «Ștefan Negoiță» must not keep the Bible's "Stefan" without its ș: the same name, better spelled
+    keep -= {k for k, (ro, _) in table.items() if ro in exact and fold_diacritics(ro.lower()) == k}
     words = list(_CAP.finditer(text))
     is_bible = lambda w: w.lower() in table or w.lower() in _HEARD_AS    # noqa: E731
     plain = lambda w: w.lower() in lex["en"] and w.lower() not in lex["names"]   # noqa: E731

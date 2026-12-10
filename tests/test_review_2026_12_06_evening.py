@@ -313,3 +313,9 @@ def test_mid_clause_the_verse_waits_for_the_speaker():
     got = _match("ro", "en", ["El va face ca domnia Lui să crească și o pace fără sfârșit",
                               "va da scaunul de domnia lui David."], "Isaiah", 9, 6)
     assert got[1] and "David" in got[1]
+
+
+def test_a_saved_name_spelled_with_diacritics_spells_the_bible_one():
+    assert E.bible_names("Stefan as well.", ("Ștefan Negoiță",)) == "Ștefan as well."
+    assert E.bible_names("Stefan as well.", ("Stefan Doe",)) == "Stefan as well."
+    assert E.bible_names("Paul as well.", ("Paul Costea",)) == "Paul as well."
