@@ -18,6 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))      # guards
 from textnorm import fix_cedilla, fold_diacritics, phon_key, tokens   # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import en_ro   # noqa: E402
 import gate   # noqa: E402
 import names as namelist   # noqa: E402
 import scripture   # noqa: E402
@@ -566,8 +567,23 @@ class NLLBTranslator:
         self.last_truncated = False               # the last output hit the decoding limit
         self._tok_lock = threading.Lock()
 
+    SAID_S = 45.0                                 # the English pieces just before, for en_ro.py
+    SPIRIT_S = 300.0                              # "the spirit" is the Holy Spirit this long after He is named
+
     def reset_context(self):
-        """NLLB translates each clause on its own: there is no context to forget."""
+        """NLLB translates each clause on its own; only the English just said is remembered (en_ro.py)."""
+        self._said, self._spirit_t = [], -1e9
+
+    def _said_before(self, text: str) -> str:
+        """The two English pieces before this one; a piece translated again is not its own past. In a
+        sermon about the Holy Spirit "the spirit" is He, minutes after the name was last said."""
+        now = time.time()
+        spirit = "The Holy Spirit. " if now - getattr(self, "_spirit_t", -1e9) < self.SPIRIT_S else ""
+        if en_ro.HOLY.search(text):
+            self._spirit_t = now
+        said = [(t, s) for t, s in getattr(self, "_said", []) if now - t < self.SAID_S and s != text]
+        self._said = (said + [(now, text)])[-3:]
+        return spirit + " ".join(s for _, s in said[-2:])
 
     def translate(self, text: str, src: str = "ro", tgt: str = "en", glossary=None) -> str:
         if src == "en":
@@ -578,6 +594,10 @@ class NLLBTranslator:
         # piece ("I'm not talking about continuous abuse. You need to seek help" lost the caveat,
         # 2026-11-08; idea 32)
         sents = split_sentences(text) if src == "en" else [text]
+        said, befores = sents, [""] * len(sents)
+        if src == "en" and tgt == "ro" and EN_RO_GLOSSARY:   # ideas 13, 41: en_ro.py
+            befores = [" ".join([self._said_before(text), *sents[:i]]) for i in range(len(sents))]
+            sents = [en_ro.before(t, getattr(glossary, "names", None) or (), b) for t, b in zip(sents, befores)]
         with self._tok_lock:                      # the language tag and the encoding that uses it, together
             self.tok.src_lang = NLLB_CODES[src]
             batch = [self.tok.convert_ids_to_tokens(self.tok.encode(t)) for t in sents]
@@ -587,7 +607,9 @@ class NLLBTranslator:
         outs = [self.tok.decode(self.tok.convert_tokens_to_ids(r.hypotheses[0][1:]), skip_special_tokens=True).strip()
                 for r in res]
         if tgt == "ro":
-            outs = [en_ro_glossary(t, nllb_ro_fix(t, o)) for t, o in zip(sents, outs)]
+            outs = [en_ro_glossary(t, nllb_ro_fix(t, o)) for t, o in zip(said, outs)]
+            if src == "en" and EN_RO_GLOSSARY:
+                outs = [en_ro.after(t, o, b) for t, o, b in zip(said, outs, befores)]
         out = " ".join(o for o in outs if o)
         if tgt == "ro" and _AMEN_EN.search(text):
             out = _AMEN_RO_WRONG.sub("Amin", out)

@@ -12,6 +12,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "src" / "live"))
+from live import en_ro as E                              # noqa: E402
 from live import pipeline as P                           # noqa: E402
 from live import sentences as SN                         # noqa: E402
 from live import translate as T                          # noqa: E402
@@ -130,3 +131,76 @@ def test_and_after_a_full_stop_is_a_sentence_of_its_own():
     assert T.split_sentences("and may he go before us. and be the best form of advertising.") == [
         "and may he go before us.", "and be the best form of advertising."]
     assert T.split_sentences("Mr. and Mrs. Smith came to us.") == ["Mr. and Mrs. Smith came to us."]
+
+
+# --- idea 41: Bible people in Romanian spelling -----------------------------------------------------------
+@pytest.mark.parametrize("en,want", [
+    ("Paul, just the same.", "Pavel, just the same."),
+    ("just like John the Baptist, Elizabeth.", "just like John the Baptist, Elisabeta."),
+    ("Zacharias.", "Zaharia."),
+    ("He does it with Ruth that she loses her husband.", "He does it with Rut that she loses her husband."),
+    ("during the Pentecost. Stefan as well.", "during the Pentecost. Ștefan as well."),
+    ("that the first thing that he does in Joseph", "that the first thing that he does in Iosif"),
+    ("Shadrach, Masak and Ebenego refused to bow down.", "Șadrac, Meșac and Abed-Nego refused to bow down."),
+    ("says that he filled Bazalel", "says that he filled Bețaleel")])
+def test_bible_people_in_romanian(en, want):
+    assert E.bible_names(en) == want
+
+
+def test_a_rare_name_cut_short_after_it_was_said():
+    assert E.bible_names("Bazal with a spirit", prev="he filled Bazalel") == "Bețaleel with a spirit"
+
+
+@pytest.mark.parametrize("en,names", [
+    ("Brother Paul is here tonight.", ()), ("My wife Elizabeth is here.", ()), ("Our guest Paul Costea will sing.", ()),
+    ("Joseph and Ruth lead the choir.", ("Joseph Pop", "Ruth Pop")), ("Josef", ("Josef Bangean",)),
+    ("We pray for Abigail, Joshua, Annabelle, and Joseph.", ())])
+def test_people_of_the_church_keep_their_names(en, names):
+    assert E.bible_names(en, names) == en
+
+
+# --- idea 13: the Holy Spirit and church words, English to Romanian ----------------------------------------
+@pytest.mark.parametrize("src,nllb,want,prev", [
+    ("In our lives, the spirit does the same thing.", "În viața noastră, spiritul face același lucru.",
+     "În viața noastră, Duhul face același lucru.", "The Holy Spirit."),
+    ("The Holy Spirit is the one that keeps you going.", "Spiritul Sfânt este cel care te ține în mișcare.",
+     "Duhul Sfânt este Cel care te ține în mișcare.", ""),
+    ("And through the Spirit of God, it helped him remain steadfast.",
+     "Și prin intermediul spiritului lui Dumnezeu, el a rămas ferm.",
+     "Și prin intermediul Duhului lui Dumnezeu, el a rămas ferm.", ""),
+    ("It's the one that gave him strength.", "Este cea care i-a dat putere.", "Este Cel care i-a dat putere.",
+     "the advocate that we have carried him. The Spirit of God"),
+    ("with a spirit of wisdom", "cu un spirit de înțelepciune", "cu un spirit de înțelepciune", "The Holy Spirit."),
+    ("The spirit of fear is not from God.", "Spiritul fricii nu este de la Dumnezeu.",
+     "Spiritul fricii nu este de la Dumnezeu.", "The Holy Spirit."),
+    ("He had an evil spirit.", "Avea un spirit rău.", "Avea un spirit rău.", "The Holy Spirit."),
+    ("to utilize this advocate, this counselor", "să folosească acest avocat, acest consilier",
+     "să folosească acest Mijlocitor, acest Sfătuitor", "The Holy Spirit."),
+    ("He called an advocate.", "A chemat un avocat.", "A chemat un avocat.", ""),
+    ("that's where your character has to show the most", "acolo trebuie să se arate personajul tău",
+     "acolo trebuie să se arate caracterul tău", ""),
+    ("Joseph is the very first character in scripture", "Iosif este primul personaj din Scriptură",
+     "Iosif este primul personaj din Scriptură", ""),
+    ("We worship him here", "Îl venerăm aici", "Ne închinăm Lui aici", ""),
+    ("when he denied Jesus.", "când l-a negat pe Isus.", "când s-a lepădat de Isus.", ""),
+    ("raise up these people to be set apart.", "ridică acești oameni să fie separați.",
+     "ridică acești oameni să fie puși deoparte.", ""),
+    ("we should ask the Lord outside of these doors", "ar trebui să-l întrebăm pe Domnul în afara acestor uși",
+     "ar trebui să-I cerem Domnului în afara acestor uși", ""),
+    ("Let us ask the Lord why.", "Să-l întrebăm pe Domnul de ce.", "Să-l întrebăm pe Domnul de ce.", ""),
+    ("during the Pentecost.", "în timpul Rusaliei.", "în timpul Cincizecimii.", ""),
+    # small calques
+    ("Would you and I give up?", "Am renunța noi doi?", "Am renunța noi?", ""),
+    ("The two of us went.", "Noi doi am mers.", "Noi doi am mers.", ""),
+    ("I leave it up to you.", "Te las pe tine.", "Las totul în mâna Ta.", "and he says, Lord, you take it"),
+    ("that works for us", "care funcționează pentru noi", "care lucrează pentru noi", "the Spirit of God"),
+    ("That plan works for us.", "Planul funcționează pentru noi.", "Planul funcționează pentru noi.", ""),
+    ("I was at the car wash", "Eram la spălătorie", "Eram la spălătoria auto", ""),
+    ("this one flip of the page is silence", "aceasta o singura trecere este si tacere",
+     "aceasta o singură trecere este și tăcere", "")])
+def test_english_to_romanian_wording(src, nllb, want, prev):
+    assert E.after(src, nllb, prev) == want
+
+
+def test_shed_the_past_is_left_behind():
+    assert E.before("the Spirit of God helps us shed life our past.") == "the Spirit of God helps us leave our past behind."
