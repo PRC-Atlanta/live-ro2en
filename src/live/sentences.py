@@ -86,10 +86,41 @@ def ends_in_names(text: str, names) -> bool:
     return len(ws) >= 2 and ws[-1] in names and (ws[-2] in names or ws[-2] in _NAME_LINK)
 
 
-def held_word(words: list[str]) -> bool:
+# idea 32 (2026-12-06 evening): English words the next one completes. "He doesn't transform | the
+# outside", "we see that he had a | inward transformation", "with a false | ad" lost their meaning.
+_EN_DET = frozenset("a an the my your his her our their its every".split())
+_EN_AUX = frozenset("is are was were be been am has have had do does did doesn't don't didn't isn't aren't wasn't "
+                    "weren't hasn't haven't hadn't will won't would can can't cannot could should shall may might "
+                    "must to of with from into than as".split())
+# verbs that say nothing without their object, and adjectives left without their noun after a / the / his
+_EN_VERB = frozenset("transform transforms push pushes put puts give gives gave make makes made bring brings brought "
+                     "want wants need needs let lets shed sheds take takes took show shows".split())
+_EN_ADJ = frozenset("false new good great little small big first last second third next single certain different same "
+                    "very true holy own bad old young right wrong many".split())
+
+
+def held_word_en(words: list[str]) -> bool:
+    """An English head that must not end here: an article, a possessive, an auxiliary, a verb with
+    no object yet, or "a / the / his + adjective" with no noun."""
+    if not words or re.search(r"[,;:.!?…]\W*$", words[-1]):
+        return not words
+    last, before = (re.sub(r"[^\w']", "", w).lower() for w in (words[-1], words[-2] if len(words) > 1 else ""))
+    return last in _EN_DET or last in _EN_AUX or last in _EN_VERB or (last in _EN_ADJ and before in _EN_DET)
+
+
+def open_end_en(text: str) -> bool:
+    """English whose full stop is the recogniser's, not the speaker's: the last word is an article or
+    a possessive ("…he had a.")."""
+    m = re.search(r"([\w']+)\.\W*$", text.strip())
+    return bool(m) and m.group(1).lower() in _EN_DET - {"his", "its", "her"}   # "It is his."
+
+
+def held_word(words: list[str], key: str = "ro") -> bool:
     """A head that must not end here (idea 38's cut): on a word the next one completes (din, de, să,
     a negation) or on an open end of idea 35."""
     if not words:
+        return True
+    if key == "multi" and held_word_en(words):
         return True
     last = _fold(words[-1])
     if last in {_fold(w) for w in DANGLING} or last in NEGATION_END:
@@ -221,8 +252,11 @@ class SentenceCutter:
                 r = 2.5 if conj else 2
             elif conj:
                 r = 1.5
-            if r > rank and not (self.hold_open and held_word([x[2] for x in ws[:i + 1]])):
+            if r > rank and not (self.hold_open and held_word([x[2] for x in ws[:i + 1]], self.key)):
                 best, rank = i, r
+        if best is None and self.hold_open and self.key == "multi":   # idea 32: nor at the cap itself
+            best = next((i for i in range(cap, max(cap - 5, self.min_words - 1), -1)
+                         if not held_word([x[2] for x in ws[:i + 1]], self.key)), None)
         return self._cut_after(ws, best if best is not None else cap, "cap")
 
     def _joined(self, a: str, b: str, before: str) -> bool:

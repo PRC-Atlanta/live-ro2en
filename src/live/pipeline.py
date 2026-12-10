@@ -247,15 +247,33 @@ def non_english(text: str, names=frozenset()) -> int:
     «cu», «tre»): the English recogniser writing Romanian speech. Capitalised words (names) don't
     count, nor does a word said again."""
     lex = gate.lexicon()
-    en, known = lex["en"], lex["names"] | set(names)
+    known = lex["names"] | set(names)
     bad = set()
     for w in re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text):
         if w[:1].isupper() or "'" in w:
             continue
         f = fold_diacritics(w.lower())
-        if f not in en and f not in known:
+        if f not in known and not english_word(f, lex):
             bad.add(f)
     return len(bad)
+
+
+_EN_INFLECTED = re.compile(r"^(?P<a>[a-z]{2,})ies$|^(?P<b>[a-z]{2,}([b-df-hj-np-tv-z]))\3(?:ed|ing|er|est)$")
+
+
+def english_word(w: str, lex: dict) -> bool:
+    """A folded lower-case word the English list has, or an inflected form of one: the list has no
+    «finds», «consumers», «abilities», «behaving» (2026-12-06 evening: 7 clean sentences of the sermon
+    dropped as "not English"). A Romanian word is never taken for an English inflection."""
+    en = lex["en"]
+    if w in en:
+        return True
+    if w in lex["ro"]:
+        return False
+    if gate._known_word(w, en, "en"):
+        return True
+    m = _EN_INFLECTED.match(w)                          # abilities → ability, excelling → excel
+    return bool(m) and (f"{m.group('a')}y" in en if m.group("a") else m.group("b") in en)
 
 
 # idea 37: words of a third language (Spanish, Portuguese, Italian) that are neither Romanian nor English
@@ -835,26 +853,57 @@ class PipelineMixin:
         (`multi`); when the language changes the open sentence is sent first. False when the piece
         has no transcript to cut by: the buffer is sent first and the piece takes the usual way."""
         with self.lock:
-            ro, multi = (ev.get("ro") or "").strip(), (ev.get("multi") or "").strip()
-            key = "multi" if self.lang.current == "en" else "ro"
-            if (key == "ro" and ((not ro and multi and not ev.get("ro_wait")) or self._piece_english(ro, multi))) \
-                    or (key == "multi" and not multi):
-                self._sent_flush("lang")
-                return False
-            c = self._sent_cutter()
-            if c.key != key:                           # the speaker's language changed
-                self._sent_flush("lang")
-                c.key = key
-            if self._pending:                          # held before the setting was switched on
-                if self._timer:
-                    self._timer.cancel()
-                self._hold_gen += 1
-                p, self._pending = self._pending, None
-                self._submit(p)
-            for unit, why in c.add({**ev, "_arrived": time.time()}):
-                self._sent_submit_safe(unit, why)
-            self._sent_arm()
-            return True
+            done = self._on_piece_locked(ev)
+        if done is None:                               # a blank English piece (the log takes the lock itself)
+            self._log_failure(ev, "empty_stt", lang="en")
+        return done is not False
+
+    def _on_piece_locked(self, ev: dict) -> bool | None:
+        """_on_piece, under self.lock; None for a blank piece inside an open sentence (_blank_piece)."""
+        ro, multi = (ev.get("ro") or "").strip(), (ev.get("multi") or "").strip()
+        key = "multi" if self.lang.current == "en" else "ro"
+        if key == "multi" and not multi and self._blank_piece(ev, ro):
+            return None
+        if (key == "ro" and ((not ro and multi and not ev.get("ro_wait")) or self._piece_english(ro, multi))) \
+                or (key == "multi" and not multi):
+            self._sent_flush("lang")
+            return False
+        c = self._sent_cutter()
+        if c.key != key:                           # the speaker's language changed
+            self._sent_flush("lang")
+            c.key = key
+        if self._pending:                          # held before the setting was switched on
+            if self._timer:
+                self._timer.cancel()
+            self._hold_gen += 1
+            p, self._pending = self._pending, None
+            self._submit(p)
+        for unit, why in c.add({**ev, "_arrived": time.time()}):
+            self._sent_submit_safe(unit, why)
+        self._sent_arm()
+        return True
+
+    def _blank_piece(self, ev: dict, ro: str) -> bool:
+        """An English speaker's piece with no English transcript (a breath, a cough), while a sentence
+        is open: it used to send the open sentence on ("He doesn't transform" | "the outside" →
+        «Nu se transformă.», 10 of the 11 such cuts on 2026-12-06 evening, idea 32). The sentence
+        stays open; a blank that runs past the pause the sentence waits for closes it as that
+        silence would. True when the piece is dealt with (logged, not captioned): the Romanian
+        recogniser heard nothing either, or a word or two that do not read as Romanian («Josef»)."""
+        c = getattr(self, "_sent_cut", None)
+        if c is None or not c.evs or c.key != "multi":
+            return False
+        if ro and (len(ro.split()) > 2 or lang_score(ro) > 0):
+            return False                                # «pace, frate!»: the speaker's Romanian
+        silence = ev["t_end"] - c.last_end
+        quiet = min(float(self.lc.get("sentence_quiet_s", 1.0) or 1.0), QUIET_MAX_S)
+        if silence >= self._sent_gap_s():
+            self._sent_flush("gap")
+        elif c.waiting_end and silence >= quiet and not self._sent_open(c):
+            self._sent_flush("quiet")
+        else:
+            self._sent_blank_end = ev["t_end"]          # heard up to here (_on_quiet)
+        return True
 
     def _piece_english(self, ro: str, multi: str) -> bool:
         """Auto mode, captions still Romanian, but this piece reads as English: the speaker (or an
@@ -956,7 +1005,8 @@ class PipelineMixin:
             c = getattr(self, "_sent_cut", None)
             if c is None or not c.evs or not isinstance(ev.get("t"), (int, float)):
                 return
-            if isinstance(ev.get("since"), (int, float)) and ev["since"] > c.last_end + 0.3:
+            heard_to = max(c.last_end, getattr(self, "_sent_blank_end", 0.0))   # a blank piece after it
+            if isinstance(ev.get("since"), (int, float)) and ev["since"] > heard_to + 0.3:
                 return                                 # speech after the buffer, not here yet
             silence = ev["t"] - c.last_end
             gap = self._sent_gap_s()
@@ -979,6 +1029,8 @@ class PipelineMixin:
             return "open_end"
         if c.key == "multi" and self.lc.get("hold_dates", True) and sentences.date_open(text):
             return "date"
+        if c.key == "multi" and self.lc.get("hold_open_end", True) and sentences.open_end_en(text):
+            return "open_end"
         if self.lc.get("hold_names", True) and sentences.ends_in_names(text, c.names):
             return "names"
         return None

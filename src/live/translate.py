@@ -666,7 +666,9 @@ def prep_en(text: str) -> str:
     return t[:1].upper() + t[1:] if t and text[:1].isupper() else t
 
 
-_SENT_END = re.compile(r"(?<=[.!?])\s+(?=[\"'“‘(]?[A-Z0-9])")
+# ...also before a lower-case "and" / "but" after a whole clause: "and may he go before us. and be the
+# best form of advertising." lost "may he go before us" (2026-12-06 evening, idea 32)
+_SENT_END = re.compile(r"(?<=[.!?])\s+(?=[\"'“‘(]?[A-Z0-9])|(?<=\w{2}[.!?])\s+(?=(?:and|but|so)\s+\w+\s+\w+\s+\w+)")
 
 
 def split_sentences(text: str) -> list[str]:
