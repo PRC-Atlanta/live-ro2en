@@ -645,21 +645,22 @@ class Matcher:
             return sum(any(b.lexicon.get((a, c) if st.lang == "ro" else (c, a), 0) >= MIN_DICE or sim(a, c) >= MIN_SIM
                            for c in got) for a in said)
         shown = {k for x in self.shown_words for k, *_ in words(x, tgt)}
-        caption = None
-        if linked(shown) * 2 >= len(said):
-            caption = ""                                # already on screen (Neh 4:20's "Wherever you hear")
-        elif self.done is not None:
+        caption, on_screen = None, linked(shown)
+        if self.done is not None:
             v, t0 = self.done
             ws, _, _ = _target(b.text[tgt][v], tgt)
             lim = min(len(ws), t0 + 2 * len(piece) + 6)
             for end in [q + 1 for q in range(t0, lim) if _BREAK.search(ws[q][-1:])] + ([len(ws)] if lim == len(ws) else []):
-                if end > t0 and linked({k for x in ws[t0:end] for k, *_ in words(x, tgt)}) * 2 >= len(said):
+                ahead = linked({k for x in ws[t0:end] for k, *_ in words(x, tgt)})
+                if end > t0 and ahead * 2 >= len(said) and (on_screen * 2 < len(said) or ahead > on_screen):
                     caption = display(" ".join(ws[t0:end]), tgt)   # the published words that say it
                     if re.search(r"[.!?]\W*$", text.strip()):
                         caption = re.sub(r"[,;:—–]$", ".", caption)
                     self.done = (v, end)
                     self.recent[v] = (max(end, self.recent.get(v, (0, 0))[0]), self.n)
                     break
+        if caption is None and on_screen * 2 >= len(said):
+            caption = ""                                # already on screen (Neh 4:20's "Wherever you hear")
         if caption is None:
             return None                                 # neither shown nor next: the translator, as before
         self.shown_words = self.shown_words + caption.split()
@@ -776,8 +777,10 @@ class Matcher:
                         and not _BREAK.search(ws[t1 - 1][-1:]):
                     t1 -= 1
             # never end on a little word with its clause's end a few words on: «îți dau stăpânire peste»
-            # (Gen 41:41), "and the government will be" (Is 9:6, 2026-12-06 evening): to the clause's end
-            if not ends and v == vz and t1 > t0 and ks[t1 - 1] and ks[t1 - 1] <= _STOP[tgt] \
+            # (Gen 41:41), "and the government will be" (Is 9:6, 2026-12-06 evening): to the clause's end.
+            # Only where the speaker's own clause ends: mid-clause, what was run ahead of is said next and
+            # was translated again ("My soul will be joyful in my God," | "full of joy in my God.")
+            if not ends and v == vz and len(piece) - 1 - i1 < 3 and re.search(r"[,;:.!?…]\W*$", text) and t1 > t0 and ks[t1 - 1] and ks[t1 - 1] <= _STOP[tgt] \
                     and not _BREAK.search(ws[t1 - 1][-1:]):
                 k = next((q + 1 for q in range(t1, min(t1 + RUN_ON, len(ws)))
                           if _BREAK.search(ws[q].rstrip("”’\"»")[-1:])), None)

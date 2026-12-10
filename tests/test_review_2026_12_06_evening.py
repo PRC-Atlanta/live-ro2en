@@ -304,3 +304,12 @@ def test_verse_fifty_two_is_a_verse():
     assert E.before("fifty-two.", prev="and you scroll down to verse 50 and 52.") == "Verse fifty-two."
     assert E.before("fifty-two.", prev="He lived there.") == "fifty-two."
     assert E.before("Two sons were born.", prev="verse 50") == "Two sons were born."
+
+
+def test_mid_clause_the_verse_waits_for_the_speaker():
+    # running on to "joyful in my God," here said it again with the next piece ("full of joy in my God.")
+    got = _match("ro", "en", ["mă bucur în Domnul și sufletul meu este", "plin de veselie în Dumnezeul meu."], "Isaiah", 61, 10)
+    assert got == ["I will greatly rejoice in the Lord! My soul will be", "joyful in my God,"]
+    got = _match("ro", "en", ["El va face ca domnia Lui să crească și o pace fără sfârșit",
+                              "va da scaunul de domnia lui David."], "Isaiah", 9, 6)
+    assert got[1] and "David" in got[1]
