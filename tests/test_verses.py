@@ -93,7 +93,7 @@ def test_does_not_run_ahead_or_repeat(m):
     out = read(m, ["fiindcă atât de mult a iubit Dumnezeu lumea.", "că a dat pe singurul său fiu,",
                    "pentru ca oricine crede în El să nu."])
     assert [o.caption for o in out] == ["For God so loved the world,", "that he gave his only born Son,",
-                                        "that whoever believes in him should not"]
+                                        "that whoever believes in him should not perish,"]   # (idea 3, 2026-12-06: to the end of the clause)
     assert "eternal" not in " ".join(o.caption for o in out)           # not said yet
     assert m.match("pentru ca oricine crede în El să nu.") is None      # said again: the model translates
 

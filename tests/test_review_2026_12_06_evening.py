@@ -204,3 +204,103 @@ def test_english_to_romanian_wording(src, nllb, want, prev):
 
 def test_shed_the_past_is_left_behind():
     assert E.before("the Spirit of God helps us shed life our past.") == "the Spirit of God helps us leave our past behind."
+
+
+# --- idea 11: the Lord, not sir -------------------------------------------------------------------------
+import gate                                             # noqa: E402
+from live import guards as G, phrase_repair as R   # noqa: E402
+
+
+@pytest.mark.parametrize("ro,want", [
+    ("mă rog, domnului,", "mă rog Domnului,"), ("Cuvântul, domnule, îi spune", "Cuvântul Domnului îi spune"),
+    ("Cântați, domnule, o cântare", "Cântați Domnului o cântare")])
+def test_the_lord_after_prayer_words(ro, want):
+    assert G.lord_domnul(ro) == want
+
+
+@pytest.mark.parametrize("ro", [
+    "Mulțumesc, domnule.", "fiind, mă rog, mai curajos", "Domnule, unde mergeți?", "Da, domnule, așa este.",
+    "casa domnului Popescu", "mă rog, domnule Popescu", "Bună ziua, domnule primar."])
+def test_sir_stays(ro):
+    assert G.lord_domnul(ro) == ro
+
+
+def test_i_pray_sir():
+    assert G.lord_sir("I pray, sir,", "mă rog, Domnului,") == "I pray to the Lord,"
+    assert G.lord_sir("I pray, sir,", "Mă rog, domnule,") == "I pray, sir,"
+
+
+# --- idea 40: Romanian words left in the English ---------------------------------------------------------
+@pytest.mark.parametrize("out,src,want", [
+    ("praise be to Domnul Amin.", "slăviți să fie Domnul Amin.", "praise be to the Lord. Amen."),
+    ("Domnul is good.", "Domnul e bun.", "The Lord is good."),
+    ("Domnul Popescu came.", "Domnul Popescu a venit.", "Domnul Popescu came.")])
+def test_god_words_left_in_romanian(out, src, want):
+    assert G.romanian_words_left(out, src) == want
+
+
+def test_a_caption_left_in_romanian():
+    lex = gate.lexicon()
+    assert G.left_in_romanian("Sus la nord, Galileea, Samaria la mijloc și în partea de jos Iudeea", lex)
+    assert not G.left_in_romanian("Up north is Galilee, Samaria in the middle and Judea at the bottom", lex)
+
+
+# --- ideas 23 and 28: misheard Romanian -----------------------------------------------------------------
+@pytest.mark.parametrize("ro,want", [
+    ("Bine cuvântată să fie", "Binecuvântată să fie"), ("Nevestești o slobbozenie", "Ne vestește o slobozenie"),
+    ("să fiu un prinț de război", "să fiu un prins de război"), ("Fiul Satu", "Fiul Său"),
+    ("bucuria mândrii", "bucuria mântuirii")])
+def test_misheard_phrases(ro, want):
+    assert R.repair(ro, gate.lexicon()["ro"], "")[0] == want
+
+
+@pytest.mark.parametrize("ro", ["ascultați bine cuvântul Domnului", "fiul din Satu Mare", "mândria lor"])
+def test_right_phrases_stay(ro):
+    assert R.repair(ro, gate.lexicon()["ro"], "")[0] == ro
+
+
+def test_got_married_is_the_speaker():
+    import csv
+    with open(pathlib.Path(__file__).resolve().parents[1] / "data/idioms.csv", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    officiated = next(r for r in rows if r and r[0] == "l-am căsătorit")
+    assert "am căsătorit" not in officiated[2].split("|")
+    assert any(r and r[0] == "m-am căsătorit" for r in rows)
+
+
+# --- idea 12: Romanian heard as gibberish by the English recogniser --------------------------------------
+@pytest.mark.parametrize("text", ["Bache frate.", "Knikalakinovek", "Bachrate."])
+def test_gibberish_given_back_is_hidden(text):
+    assert P.echoes_gibberish(text, text)
+
+
+@pytest.mark.parametrize("text", ["Amen.", "Josef", "Abigail, Joshua, Annabelle", "Daniel", "Philadelphia"])
+def test_names_and_words_given_back_are_shown(text):
+    assert not P.echoes_gibberish(text, text, {"josef"})
+
+
+# --- idea 3: verses cut short, doubled --------------------------------------------------------------------
+from live import verses as V                                # noqa: E402
+import scripture as SC                                       # noqa: E402
+
+
+def _match(src, tgt, pieces, book=None, chapter=None, verse=None):
+    m = V.Matcher(background=False)
+    m.bible = V.Bible()
+    ref = None
+    if book:
+        ref = types.SimpleNamespace(book=next(b for b in SC.BOOKS if b.en == book), chapter=chapter,
+                                    verse=verse, verse_end=None)
+    return [(lambda r: r.caption if r else None)(m.match(p, src, tgt, ref, False)) for p in pieces]
+
+
+def test_a_verse_never_stops_on_will_be():
+    got = _match("ro", "en", ["care spun: căci un copil ni s-a născut, un fiu ni s-a dat", "și domnia va fi pe umerii lui."],
+                 "Isaiah", 9, 6)
+    assert got[1] and got[1].rstrip(".").endswith("on his shoulders")
+
+
+def test_verse_fifty_two_is_a_verse():
+    assert E.before("fifty-two.", prev="and you scroll down to verse 50 and 52.") == "Verse fifty-two."
+    assert E.before("fifty-two.", prev="He lived there.") == "fifty-two."
+    assert E.before("Two sons were born.", prev="verse 50") == "Two sons were born."

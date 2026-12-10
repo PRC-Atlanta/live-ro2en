@@ -14,6 +14,7 @@ import threading
 import time
 import unicodedata
 
+import en_ro
 import gate
 import guards
 import heard_names
@@ -292,6 +293,18 @@ def other_language(text: str) -> bool:
         return False
     marks = [w for w in ws if w in _OTHER_LANG and fold_diacritics(w) not in lex["ro"] and w not in lex["en"]]
     return bool(marks)
+
+
+def echoes_gibberish(src: str, out: str, names=frozenset()) -> bool:
+    """An English piece the translator gave back unchanged, with a word that is no English word nor a
+    name's: nothing a reader can use («Bache frate.», «Knikalakinovek»). A list of names, «Amen»,
+    "YouTube" (a known word or a name inside the sentence) still shows."""
+    key = lambda x: [fold_diacritics(w.lower()) for w in re.findall(r"[^\W\d_]+", x)]   # noqa: E731
+    if not key(src) or key(src) != key(out) or len(key(src)) > 6 or "," in src:
+        return False
+    lex = gate.lexicon()
+    known = lex["names"] | set(names) | set(en_ro.persons())
+    return any(len(w) >= 4 and w not in known and not english_word(w, lex) for w in key(src))
 
 
 RO_IN_EN_MARGIN = 0.2          # idea 12: the Romanian transcript's real-word share must beat the English one's by this
@@ -1338,6 +1351,8 @@ class PipelineMixin:
         def work(bible=mt.bible):
             try:
                 names = heard_names.passage_names(bible, bk, ref.chapter)
+                if self.lc.get("learn_passage_words", True):
+                    self._heard().add_words(heard_names.passage_words(bible, bk, ref.chapter))
                 self._heard()._seen_refs.discard(key)
                 if names and self._heard().add_passage(names, key):
                     self._log_event({"event": "names_passage", "ref": f"{bk} {ref.chapter}", "names": names}) \
@@ -1657,6 +1672,10 @@ class PipelineMixin:
             for i in range(1, len(out)):
                 if is_verse[i] and vlogs[i].get("replace_prev") and not is_verse[i - 1] and out[i - 1]:
                     kept = translate.around_verse(out[i - 1], out[i])
+                    head, sep, last = out[i - 1].rpartition(",")     # only its last clause says it: "so, you see,
+                    if kept == out[i - 1] and sep and len(last.split()) >= 3 and last.strip()[-1:] not in ".!?" \
+                            and not translate.around_verse(last, out[i]):    # He sent me to heal" (Is 61:1)
+                        kept = head + sep
                     if kept != out[i - 1]:
                         src_info.setdefault("verse_dropped", []).append(out[i - 1])
                         out[i - 1] = kept
@@ -1680,6 +1699,17 @@ class PipelineMixin:
                         src_info.setdefault("verse_dropped", []).append(out[j][len(got[0]):].strip())
                         out[j], out[i] = got
             translation = " ".join(o for o in out if o)
+        if lang == "ro" and tgt == "en" and not verse:      # idea 40: Romanian left on the English screen
+            fb = self._guard_fallback()
+            if fb is not None and guards.left_in_romanian(translation, gate.lexicon()):
+                again = fb.translate(src_text, "ro", "en", self.gloss)
+                if again and not guards.left_in_romanian(again, gate.lexicon()):
+                    src_info["romanian_left"] = translation
+                    translation = again
+            fixed = guards.lord_sir(guards.romanian_words_left(translation, src_text), src_text)
+            if fixed != translation:
+                src_info.setdefault("romanian_left", translation)
+                translation = fixed
         # a verse matched one piece late (Daniel 3:18): its caption starts with the previous
         # phrase's last part, so it replaces that phrase's caption, keeping the parts before
         # (but not one that says the verse again: "I am the living water," He said, out, “If anyone
@@ -1725,9 +1755,17 @@ class PipelineMixin:
             self._log_failure(ev, "empty_mt", lang=lang, source=src_text, mt_s=round(t_tr, 3))
             return
         passthrough = False
-        if is_echo(src_text, translation):
+        if is_echo(src_text, translation, min_words=1 if tgt == "ro" else 4):
             s = lang_score(src_text)
-            if (tgt == "en" and s < -0.15) or (tgt == "ro" and s > 0.15) or is_name_list(src_text):
+            names = {w for n in getattr(self.gloss, "names", None) or ()
+                     for w in re.findall(r"[^\W\d_]+", fold_diacritics(n.lower()))}
+            if tgt == "ro" and echoes_gibberish(src_text, translation, names):
+                self._log_failure(ev, "mt_echo", lang=lang, source=src_text, translation=translation,
+                                  mt_s=round(t_tr, 3))
+                return
+            if not is_echo(src_text, translation):      # 1-3 words the same («Josef», "Amen"): shown as ever
+                pass
+            elif (tgt == "en" and s < -0.15) or (tgt == "ro" and s > 0.15) or is_name_list(src_text):
                 passthrough = True                      # an English quote in RO→EN, or a list of names: show it
                 with self.lock:
                     self.counts["passthrough"] += 1

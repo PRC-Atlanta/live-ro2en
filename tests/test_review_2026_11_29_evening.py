@@ -207,7 +207,7 @@ def test_real_words_stay(text):
 def test_the_evening_phrases_are_boosted():
     assert "s-a comparat cu" not in engine.CHURCH_PHRASES                     # it pulled «s-ar» to «s-a»
     for p in ("inimii dumitale", "olog", "ologul", "îți capeți vederea", "împătrit",
-              "Satu Mare", "Marți seara", "fraților și surorilor"):
+              "Marți seara", "fraților și surorilor"):
         assert p in engine.CHURCH_PHRASES
 
 

@@ -378,6 +378,42 @@ def _sentences(text: str) -> list[str]:
     return [x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if re.search(r"[^\W\d_]", x)]
 
 
+# --- Romanian left in the English caption (idea 40) -----------------------------------------------
+# «slăviți să fie Domnul Amin.» → "praise be to Domnul Amin." (2026-12-06 evening, the sermon's last line)
+_LEFT = {"domnul": "the Lord", "domnului": "the Lord", "doamne": "Lord", "dumnezeu": "God", "dumnezeului": "God",
+         "isus": "Jesus", "hristos": "Christ", "amin": "Amen"}
+_LEFT_RE = re.compile(r"\b(?P<the>the\s+)?(?P<w>Domnul|Domnului|Doamne|Dumnezeu|Dumnezeului|Isus|Hristos|Amin)\b")
+
+
+def romanian_words_left(out: str, src: str) -> str:
+    """The God words the translator left in Romanian, in English. A surname after «Domnul» (Mr. …) or a
+    word the Romanian does not have stays."""
+    if not _LEFT_RE.search(out):
+        return out
+    o = re.sub(r"\b(Domnul|Dumnezeu|Isus|Hristos),?\s+Amin\b", r"\1. Amin", out)
+
+    def sub(m):
+        w = m.group("w")
+        if not re.search(rf"\b{w}\b", src, re.I):
+            return m.group(0)
+        if w in ("Domnul", "Domnului") and re.match(r"\s+[A-Z][a-zăâîșț]+", o[m.end():]) \
+                and not re.match(r"\s+(?:Isus|Hristos|Dumnezeu|Jesus|Christ|God|Amin|Amen)\b", o[m.end():]):
+            return m.group(0)
+        new = _LEFT[w.lower()]
+        start = not o[:m.start()].strip() or re.search(r"[.!?]\s*$", o[:m.start()])
+        return new[:1].upper() + new[1:] if start else new
+    return _LEFT_RE.sub(sub, o)
+
+
+def left_in_romanian(out: str, lex: dict) -> bool:
+    """The English caption is mostly Romanian words («Sus la nord, Galileea, Samaria la mijloc…»):
+    the translator gave the source back. Names (capitalised) do not count."""
+    ws = [w for w in re.findall(r"[^\W\d_]+", out) if w[:1].islower() and len(w) >= 2]
+    ro = [w for w in ws if fold_diacritics(w) in lex["ro"] and w not in lex["en"]]
+    en = [w for w in ws if w in lex["en"]]
+    return len(ro) >= 3 and len(ro) > len(en)
+
+
 # --- warnings for the translator ---------------------------------------------------------------
 _MAI = re.compile(r"\bmai\b", re.I)
 _MAI_NEG = re.compile(r"\b(?:nu|n|nici|niciodat[ăa])\b[\s-]*(?:\w+[\s-]+){0,2}?mai\b", re.I)
@@ -403,11 +439,41 @@ _PRAYER = re.compile(r"\b(?:Doamne|rugăciune\w*|ne\s+rugăm|să\s+ne\s+rugăm|A
                      r"proorocie|profeție|Duhul|Cuvântul)\b", re.I)
 
 
+# 2026-12-06: «mă rog, Domnului,» → "I pray, sir", «cuvântul, domnule, îi spune» → "the word, sir", «Cântați,
+# domnule, o cântare» → "Sing, sir". The recogniser's comma made the Lord someone spoken to. «mă rog» is a
+# filler too («fiind, mă rog, mai curajos»): only with «Domnului» / «domnule» right after it.
+_LORD_AFTER = re.compile(r"\b(mă\s+rog|ne\s+rugăm|rugați-vă|cuvântul|numele|slava|voia|casa|cântați|lăudați|slăviți|mulțumiți|"
+                         r"mulțumesc|mulțumim)\s*,?\s+(?:domnule|domnului)\b(?!\s+(?:din\b|doctor\b|profesor\b|[A-ZĂÂÎȘȚ]))\s*,?", re.I)
+_LORD_VOCATIVE = re.compile(r"\b(?:te\s+rugăm|te\s+rog|îți\s+mulțumim|îți\s+mulțumesc|te\s+lăudăm|te\s+slăvim|te\s+binecuvântăm|"
+                            r"binecuvântează-ne|iartă-ne)\b", re.I)
+_PRAY_SIR = re.compile(r"\b([Ww]e|I)\s+pray,?\s+sir\b")
+
+
+def lord_sir(out: str, src: str) -> str:
+    """"I pray, sir" where the Romanian prays to the Lord (idea 11)."""
+    if re.search(r"\bdomnule\b", src, re.I) or not re.search(r"\bDomnul(?:ui)?\b", src):
+        return out
+    return _PRAY_SIR.sub(r"\1 pray to the Lord", out)
+
+
 def lord_domnul(text: str, prev: str = "", info: dict | None = None) -> str:
     """«domnul» → «Domnul» where it is the Lord (see _DOMNUL_BARE). Logged as `domnul_lord`."""
-    if "domnul" not in text:
+    if not re.search(r"\bdomnul", text, re.I):
         return text
     around = f"{prev} {text}"
+    said = text
+
+    def lord(m):
+        kept = bool(re.search(r"\bdomnului\b", m.group(0), re.I))
+        if not kept and not re.match(r"mă\s+rog|ne\s+rug|cuvântul|cântați|lăudați|slăviți", m.group(1), re.I):
+            return m.group(0)                           # «Mulțumesc, domnule.» is said to a man
+        return f"{m.group(1)} Domnului" + ("," if m.end() == len(text) and m.group(0).endswith(",") else "")
+    text = _LORD_AFTER.sub(lord, text)
+    if _LORD_VOCATIVE.search(text):                     # spoken to God: «domnule» is «Doamne»
+        text = re.sub(r"\bdomnule\b(?!\s+[A-ZĂÂÎȘȚ])", "Doamne", text)
+    text = re.sub(r"\bdomnului(?=\s*(?:[.,;!?]|$))", "Domnului", text)   # alone: always the Lord
+    if text != said and info is not None:
+        info["domnul_lord"] = said
 
     def sub(m):
         after = text[m.end():]
@@ -416,7 +482,7 @@ def lord_domnul(text: str, prev: str = "", info: dict | None = None) -> str:
         return m.group(0)
     fixed = _DOMNUL_BARE.sub(sub, text)
     if fixed != text and info is not None:
-        info["domnul_lord"] = text
+        info.setdefault("domnul_lord", text)
     return fixed
 
 

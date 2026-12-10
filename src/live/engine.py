@@ -128,7 +128,9 @@ CHURCH_PHRASES = ["slăvit să fie Domnul", "slăviți să fie", "lăudat să fi
                   # («s-a comparat cu» was boosted too: it pulled «s-ar fi» to «s-a fi» and «s-au» to «s-a» in
                   # br-random-1, WER 4.54 → 4.58 %; phrase_repair mends «s-a cumpărat … cu Dumnezeu» instead)
                   "inima dumitale", "inimii dumitale", "olog", "ologul",
-                  "îți capeți vederea", "împătrit", "Satu Mare"]
+                  "îți capeți vederea", "împătrit"]
+                  # "Satu Mare" was boosted 12-01 to 12-10: it pulled «Fiul Său» to «Fiul Satu» (4 times);
+                  # the town is in glossary.csv
 
 class NemoSTT:
     """NeMo hybrid TDT/CTC model called directly: preprocessor + encoder on the Apple GPU

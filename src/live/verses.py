@@ -64,6 +64,7 @@ SHOW_QUALITY = 0.85     # a verse is captioned only when the whole piece is the 
 KEEP_LOCK = 4           # pieces a matched passage stays "near" after its last match
 NEAR_VERSES = 4         # verses after the reference (or the last match) searched as "near"
 MIN_SIM = 0.7           # word similarity that counts as a match
+RUN_ON = 4              # words a caption may run on to its clause's end rather than stop on a little word
 MIN_DICE = 0.15         # lexicon strength that anchors a source word to a target word
 CANDIDATES = 6
 RECENT_PIECES = 30      # ~2 min: a verse's words captioned this recently are not captioned again (idea 3)
@@ -774,6 +775,16 @@ class Matcher:
                 if not ends and t1 - 1 > t0 and ks[t1 - 1] and ks[t1 - 1] <= _LEAD[tgt] \
                         and not _BREAK.search(ws[t1 - 1][-1:]):
                     t1 -= 1
+            # never end on a little word with its clause's end a few words on: «îți dau stăpânire peste»
+            # (Gen 41:41), "and the government will be" (Is 9:6, 2026-12-06 evening): to the clause's end
+            if not ends and v == vz and t1 > t0 and ks[t1 - 1] and ks[t1 - 1] <= _STOP[tgt] \
+                    and not _BREAK.search(ws[t1 - 1][-1:]):
+                k = next((q + 1 for q in range(t1, min(t1 + RUN_ON, len(ws)))
+                          if _BREAK.search(ws[q].rstrip("”’\"»")[-1:])), None)
+                if k is None and len(ws) - t1 <= RUN_ON:
+                    k = len(ws)
+                if k is not None:
+                    t1, ends = k, k >= len(ws)
             # never end just before the verse's negation (Ez 22:28 "saying, ‘The Lord God says,’ when the
             # Lord has" | «și Domnul nu vorbește», 2026-11-29: the opposite on screen): when the speaker's
             # last words say «nu» and a not / no / never comes within 3 words, show to its clause's end
@@ -796,6 +807,11 @@ class Matcher:
                 lead_cut = next((q for q in (t0 + 1, t0 + 2) if q < t1 - 2 and _BREAK.search(ws[q - 1][-1:])), None)
                 if lead_cut is not None and not any(s <= i < e and t0 <= j < lead_cut for i, j, _ in cands):
                     t0 = lead_cut
+            # 1-2 words after the verse's (or its sentence's) start: from there ("Restore to" | "me the joy of
+            # your salvation", Ps 51:12, 2026-12-06 evening), when nothing of the verse was shown yet
+            if v == va and not redo and t0 in (1, 2) and ws[t0][:1].islower() and not (done and done[0] == v) \
+                    and not (seen and self.n - seen[1] <= RECENT_PIECES):
+                t0 = 0
             if t1 > t0:
                 if v == va and not redo and ws[t0][:1].islower():
                     # the caption starts mid-sentence: its sentence's first published words, which the

@@ -120,9 +120,17 @@ def holy_spirit(text: str, prev: str = "") -> bool:
     return bool(_SPIRIT_LOW.search(text) and (HOLY.search(prev) or _GOD_EN.search(text) or _GOD_EN.search(prev)))
 
 
+_N = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+      "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred").replace(" ", "|")
+_BARE_NUMBER = re.compile(rf"^\W*(?:\d{{1,3}}|(?:{_N})(?:[-\s](?:{_N}))?)[.]?\W*$", re.I)
+
+
 def before(text: str, names=(), prev: str = "") -> str:
     """The English sentence as NLLB should read it."""
     t = text
+    # "verse 50 and 52" | "fifty-two. And to Joseph were born": the verse, not «52 de ani»
+    if _BARE_NUMBER.match(t) and re.search(r"\bverses?\b", prev, re.I):
+        t = "Verse " + t[:1].lower() + t[1:]
     if holy_spirit(t, prev):
         t = _SPIRIT_LOW.sub(lambda m: f"{m.group(1)} Spirit{m.group('s') or ''}", t)
     # "shed his past" → «își pierde trecutul» (loses), «să ne dăm viața trecutului»

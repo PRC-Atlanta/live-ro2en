@@ -91,11 +91,38 @@ def passage_names(bible, book: int, chapter: int, top: int = MAX_PASSAGE) -> lis
     return [shown[f] for f, _ in count.most_common(top)]
 
 
+MAX_WORDS = 6                         # rare words of one chapter, boosted
+
+
+def passage_words(bible, book: int, chapter: int, top: int = MAX_WORDS) -> list[str]:
+    """The long, rare words of a chapter (idea 28, 2026-12-06 evening: Isaiah 61 «prinșilor», «slobozenia»
+    heard «prinț», «slobbozenie»): 8+ letters, in at most 12 verses of the Bible, the rarest first."""
+    ch = bible.chapter(book, chapter) if bible is not None else None
+    if ch is None:
+        return []
+    key = id(bible)
+    if key not in _DF:
+        df: collections.Counter = collections.Counter()
+        for t in bible.text["ro"]:
+            df.update({w.lower() for w in re.findall(r"[^\W\d_]+", t or "")})
+        _DF[key] = df
+    df, seen = _DF[key], {}
+    for v in range(ch[0], ch[1] + 1):
+        for w in re.findall(r"[^\W\d_]+", bible.text["ro"][v] or ""):
+            if len(w) >= 8 and w[:1].islower() and df[w] <= 12:
+                seen.setdefault(w, df[w])
+    return sorted(seen, key=lambda w: -seen[w])[:top]   # the commoner of the rare: the ones said aloud
+
+
+_DF: dict[int, collections.Counter] = {}
+
+
 class Heard:
     """The names learned in this service: `passage` (boost + repair), `welcome` (boost + kept)."""
 
     def __init__(self):
         self.passage: list[str] = []
+        self.words: list[str] = []    # the passage's rare words: boosted, never used to rewrite
         self.welcome: list[str] = []
         self._seen_refs: set = set()
         self._t = time.time()
@@ -114,6 +141,10 @@ class Heard:
         self._t = time.time()
         return bool(new)
 
+    def add_words(self, words: list[str]) -> None:
+        self._fresh()
+        self.words = list(dict.fromkeys(words + self.words))[:2 * MAX_WORDS]
+
     def add_welcome(self, names: list[str]) -> bool:
         self._fresh()
         new = [n for n in names if n not in self.welcome]
@@ -124,4 +155,4 @@ class Heard:
 
     def boost(self) -> list[str]:
         self._fresh()
-        return list(dict.fromkeys(self.passage + self.welcome))
+        return list(dict.fromkeys(self.passage + self.welcome + self.words))

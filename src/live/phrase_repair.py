@@ -155,6 +155,23 @@ _RULES = [
      lambda m: m.group(1) + " compara" + (m.group(2) or ""), None),
     # «Bine, ar fi toată viața noastră…» (it would be good if…): the recogniser's comma made it "Well, …"
     (re.compile(r"(^\W*|[.!?]\s+)(Bine),\s+(ar\s+(?:fi|trebui))\b"), r"\1\2 \3", None),
+    # 2026-12-06 evening. «Bine cuvântată să fie» → "Be well spoken of", «bine cuvântarea», «bine cuvântăm»: one
+    # word; «ascultați bine cuvântul» (listen well to the word) stays
+    (re.compile(r"\b([Bb])ine\s+cuvânt(?=(?:at|ată|ați|ate|ează|eze|ăm|are|area|ării)\b)"), r"\1inecuvânt", None),
+    # «Nevestești o slobozenie» (Ne vestește, Is 61:1) → "I feel a restlessness": «nevestești» is no word
+    (re.compile(r"\bNeveste(?:ști|ște)\b"), "Ne vestește", None),
+    (re.compile(r"\bneveste(?:ști|ște)\b"), "ne vestește", None),
+    (re.compile(r"\bslob+ozen(ia|ie|iei)\b", re.I), r"slobozen\1", None),
+    # «să fiu un prinț de război» (prins, the captives of Is 61) → "a prince of war"
+    (re.compile(r"\b(un\s+)?prinț(ul|i|ii|ilor)?\s+de\s+război\b", re.I),
+     lambda m: (m.group(1) or "") + "prin" + {"": "s", "ul": "sul", "i": "și", "ii": "șii", "ilor": "șilor"}[(m.group(2) or "").lower()]
+     + " de război", None),
+    # «Fiul Satu» (Său, 4 times since the town Satu Mare joined the boost)
+    (re.compile(r"\b([Ff]iul(?:ui)?)\s+Satu\b(?!\s+Mare)"), r"\1 Său", None),
+    # «bucuria mândrii» (mântuirii, ~25 times right in the same sermon) → "the joy of pride"
+    (re.compile(r"\bbucuri(a|ei)\s+mândri(?:i|ei)\b", re.I), r"bucuri\1 mântuirii", None),
+    # «Țul de lângă mare» (ținutul, Is 9:1) → "the peninsula by the sea"
+    (re.compile(r"\bȚul\s+de\s+lângă\s+mare\b"), "Ținutul de lângă mare", None),
     # «hranatare», «hrana tare», and «rana ta(re)» next to «lapte» (1 Cor 3:2, Heb 5:12)
     (re.compile(r"\bhranatare\b", re.I), "hrană tare", None),
     (re.compile(r"\b[hȘ]?ran[aă]\s+ta(?:re)?\b", re.I), "hrană tare", "_milk"),
