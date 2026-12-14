@@ -18,6 +18,7 @@ import en_ro
 import gate
 import guards
 import heard_names
+import verses
 import names as namelist
 import overlap
 import paths
@@ -185,7 +186,7 @@ def _spoken_ago(ev: dict) -> float | None:
 
 _CHRISTMAS = re.compile(r"\bChristmas\b(?!\s+Child)")
 # the programme («Operation Christmas Child», its shoeboxes, Samaritan's Purse): «Christmas» stays
-_OCC = re.compile(r"\b(?:operation|operațiunea|aration|child|chal|shoe\s*box\w*|shubaks|samaritan)\b", re.I)
+_OCC = re.compile(r"\b(?:operation|operațiunea|aration|child|chal|shoe\s*box\w*|shubaks|samaritan|play)\b", re.I)
 # the recogniser's «Aration Christmas Charles», «Christos Chal», «Christmas Chal»: the programme's name
 _OCC_HEARD = re.compile(r"\b(?:[A-Za-z]*ration\s+)?(?:Christmas|Christos|Hristos|Christ)\s+(?:Ch[a-z]*|Child)\b")
 
@@ -1271,7 +1272,8 @@ class PipelineMixin:
         if not self.lc.get("name_check", True) or self.gloss is None:
             return {}
         names = list(getattr(self.gloss, "names", None) or [])
-        if not names:
+        bible = self._bible_names() if self.lc.get("bible_name_check", True) else None
+        if not names and not bible:
             return {}
         common = getattr(self, "_name_common", None)
         if common is None:
@@ -1279,7 +1281,26 @@ class PipelineMixin:
             for r in getattr(self.gloss, "rows", []):
                 common.update(guards._nfold(w) for w in re.findall(r"[^\W\d_]+", r.get("en", "")))
             self._name_common = common
-        return {"names": names, "prev": prev, "common": common}
+        return {"names": names, "prev": prev, "common": common, "bible_names": bible}
+
+    def _bible_names(self):
+        """(English Bible name -> Romanian keys, verses.key) from the translator's Bible (idea 2), once it is
+        loaded; None before."""
+        got = getattr(self, "_bible_partners", None)
+        if got is not None:
+            return got
+        holder = self.tr
+        trs = getattr(holder, "trs", None)
+        if isinstance(trs, dict):
+            holder = trs.get(("ro", "en"), holder)
+        bible = getattr(getattr(holder, "verses", None), "bible", None)
+        if bible is None or not hasattr(bible, "name_partners"):
+            return None
+        part = {k: set(v) for k, v in bible.name_partners().items()}
+        for en, (ro, _) in en_ro.persons().items():     # data/bible_persons.csv: Judas = Iuda, …
+            part.setdefault(en, set()).update(verses.key(w.lower(), "ro") for w in re.findall(r"[^\W\d_]+", ro))
+        self._bible_partners = (part, verses.key)
+        return self._bible_partners
 
     def _input_fields(self, ev: dict) -> dict:
         """The input gain and level while the phrase was spoken (lifecycle._level_over)."""
@@ -1412,6 +1433,39 @@ class PipelineMixin:
         threading.Thread(target=work, name="passage-names", daemon=True).start()
         info["passage_names"] = key
 
+    def _learn_story(self, tr, text: str, info: dict) -> None:
+        """A Bible story told with no chapter announced: when its anchor words are said («Aaron» + «foc», «Iosua»
+        + «nimicire», «Balaam»), its chapter's names join the boost and the near-miss repair (idea 2,
+        heard_names.StoryWatch), as an announced chapter's do."""
+        if not self.lc.get("learn_names", True) or not self.lc.get("learn_stories", True):
+            return
+        watch = getattr(self, "_story_watch", None)
+        if watch is None:
+            watch = self._story_watch = heard_names.StoryWatch()
+        got = watch.said(text)
+        if not got:
+            return
+        holder = tr
+        trs = getattr(tr, "trs", None)
+        if isinstance(trs, dict):
+            holder = trs.get(("ro", "en"), tr)
+        bible = getattr(getattr(holder, "verses", None), "bible", None)
+        if bible is None:
+            return
+        info["story_names"] = [st["story"] for st in got]
+
+        def work(stories=got):
+            try:
+                for st in stories:
+                    names = heard_names.passage_names(bible, st["book"], st["chapter"])
+                    if names and self._heard().add_passage(names, ("story", st["book"], st["chapter"])):
+                        self._log_event({"event": "names_story", "story": st["story"], "names": names}) \
+                            if hasattr(self, "_log_event") else None
+                        self._push_heard()
+            except Exception as e:                      # noqa: BLE001  names are a help, never a failure
+                print(f"names: story not learned ({type(e).__name__}: {e})", file=sys.stderr)
+        threading.Thread(target=work, name="story-names", daemon=True).start()
+
     def _push_heard(self) -> None:
         """The boost list of the running engine: today's and saved names + what the service taught."""
         if hasattr(self, "_apply_lists"):               # settings.py: the whole list, words included
@@ -1437,7 +1491,8 @@ class PipelineMixin:
             return text
         heard = getattr(self, "_heard_names", None)        # idea 2: the announced passage's names
         text, fixed = namelist.repair_ro(text, namelist.ro_names(self.gloss) + (heard.passage if heard else []),
-                                           gate.lexicon()["ro"], gate.lexicon()["names"])
+                                           gate.lexicon()["ro"], gate.lexicon()["names"],
+                                           cap_cued=set(heard.passage) if heard else frozenset())
         if fixed:
             info["names_fixed"] = [list(f) for f in fixed]
         return text
@@ -1630,6 +1685,9 @@ class PipelineMixin:
         if lang == "ro":
             self._learn_welcome(src_text, src_info)
         src_text = self._repair_phrases(src_text, lang, src_info)
+        if lang == "ro" and "Emily" in src_text and not any("Emily" in n for n in getattr(self.gloss, "names", None) or ()):
+            src_text = re.sub(r"\bEmily\b", "Emil", src_text)     # idea 6: «Și i-am spus: Emil» heard «Emily»
+            src_info.setdefault("phrases_fixed", []).append(["Emily", "Emil"])
         src_text = self._repair_numbers(ev, src_text, lang, src_info)
         if lang == "ro":
             src_text = christmas_to_hristos(src_text, f"{getattr(self, '_prev_piece_src', '')} {ev.get('multi') or ''}",
@@ -1747,7 +1805,20 @@ class PipelineMixin:
                     if got is not None:
                         src_info.setdefault("verse_dropped", []).append(out[j][len(got[0]):].strip())
                         out[j], out[i] = got
-            translation = " ".join(o for o in out if o)
+                        continue
+                    kept = translate.splice_overlap(out[j], (vlogs[i].get("lead", "") + " " + out[i]).strip(), tgt)
+                    if kept != out[j]:                  # "seek | But seek first" (Mt 6:33, 2026-12-13 evening)
+                        src_info.setdefault("verse_dropped", []).append(out[j][len(kept):].strip())
+                        out[j] = kept
+            # a verse that starts a sentence spliced into the speaker's: "privilege: no temptation…" (1 Cor 10:13)
+            translation = ""
+            for i, o in enumerate(out):
+                if not o:
+                    continue
+                if is_verse[i] and translation and not is_verse[i - 1]:
+                    translation = translate.join_verse(translation, o)
+                else:
+                    translation = f"{translation} {o}".strip()
         if lang == "ro" and tgt == "en" and not verse:      # idea 40: Romanian left on the English screen
             fb = self._guard_fallback()
             if fb is not None and guards.left_in_romanian(translation, gate.lexicon()):
@@ -1755,7 +1826,8 @@ class PipelineMixin:
                 if again and not guards.left_in_romanian(again, gate.lexicon()):
                     src_info["romanian_left"] = translation
                     translation = again
-            fixed = guards.lord_sir(guards.romanian_words_left(translation, src_text), src_text)
+            fixed = guards.lord_gentleman(guards.lord_sir(guards.romanian_words_left(translation, src_text), src_text),
+                                          src_text)
             if fixed != translation:
                 src_info.setdefault("romanian_left", translation)
                 translation = fixed
@@ -1783,6 +1855,7 @@ class PipelineMixin:
                 translation = fixed
         if lang == "ro":
             self._learn_passage(tr, src_info)
+            self._learn_story(tr, src_text, src_info)
         if guards.odd_figures(src_text):                # "1.271701 milion": never shown as a figure
             translation = guards.hide_odd(src_text, translation)
             src_info["odd_figure"] = True

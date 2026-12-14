@@ -172,6 +172,26 @@ _RULES = [
     (re.compile(r"\bbucuri(a|ei)\s+mândri(?:i|ei)\b", re.I), r"bucuri\1 mântuirii", None),
     # «Țul de lângă mare» (ținutul, Is 9:1) → "the peninsula by the sea"
     (re.compile(r"\bȚul\s+de\s+lângă\s+mare\b"), "Ținutul de lângă mare", None),
+    # 2026-12-13 evening. «în versetul 2» heard «Universetul 2» → "with the Universe 2"
+    (re.compile(r"\b(?:cu\s+)?[Uu]niversetul(?=\s+\d)"), "în versetul", None),
+    (re.compile(r"\b(?:cu\s+)?[Uu]niversetele(?=\s+\d)"), "în versetele", None),
+    # «Numeri capitolul 24» heard «nu merg capitolul 24» → "do not go to chapter 24"
+    (re.compile(r"\b[Nn]u\s+merg(?:i)?(?=,?\s+(?:la\s+)?capitolul\s+\d)"), "Numeri", None),
+    # «nu-i greu lui Dumnezeu» heard «nu-i răvă» → "it is not God's will": «răvă» is no word
+    (re.compile(r"\b(nu-i|nu\s+e|nu\s+este)\s+răv[ăa]\b", re.I), r"\1 greu", None),
+    # Luke 16: «ajunge acest bogat în chin, în foc» heard «închin în foc» → "bows in the fire"
+    (re.compile(r"\bînchin(?=,?\s+(?:în|și\s+în)\s+(?:foc|flăcări|flacără))", re.I), "în chin", None),
+    # «să pribegească în pustie 40 de ani» heard «să privescă» → "look upon the wilderness": «privescă» is no word
+    (re.compile(r"\bsă\s+privesc[ăa]\b", re.I), "să pribegească", None),
+    # «conjunctură» heard «cojocură» → "a game"
+    (re.compile(r"\bcojocur(ă|a|i|ile|ii)\b", re.I), lambda m: "conjunctur" + {"a": "a"}.get(m.group(1), m.group(1)), None),
+    # 1 Cor 10:2 «botezați în nor și în mare» heard «în N, în mare» → "in the sea, in the sea"
+    (re.compile(r"\b(botezați|botezat)\s+în\s+N\b,?\s+(?:și\s+)?în\s+mare\b"), r"\1 în nor și în mare", None),
+    # «Biserica primară» (the early church, Acts 2:47) heard «Biserica Briana» (12-08, 12-13): no such church
+    (re.compile(r"\b([Bb]iserica|[Bb]isericii)\s+Brian[ae]i?\b"), lambda m: m.group(1) + (" primare" if m.group(1).lower() == "bisericii" else " primară"), None),
+    # «pentru ca să-și proslăvească numele» heard «Petru ca» → "Peter so that" (2026-12-13 evening): only with no
+    # Peter in the piece or the one before («l-a trimis pe Petru ca să…» stays)
+    (re.compile(r"(?<!\bpe )(?<!\blui )\bPetru\s+ca(?=\s+(?:să|să-|sa)\b|\s+să-)"), "pentru ca", "_no_peter"),
     # «hranatare», «hrana tare», and «rana ta(re)» next to «lapte» (1 Cor 3:2, Heb 5:12)
     (re.compile(r"\bhranatare\b", re.I), "hrană tare", None),
     (re.compile(r"\b[hȘ]?ran[aă]\s+ta(?:re)?\b", re.I), "hrană tare", "_milk"),
@@ -188,6 +208,9 @@ def repair(text: str, known: set[str] = frozenset(), prev: str = "") -> tuple[st
         if need == "god" and not _GOD_CONTEXT.search(around):
             continue
         if need == "_milk" and not re.search(r"\blapte\b|\bhrană\b", around, re.I):
+            continue
+        if need == "_no_peter" and (len(re.findall(r"\bPetr(?:u|e|ule)\b", around)) > 1
+                                    or re.search(r"\b(?:apostol\w*|Simon|ucenic\w*)\b", around, re.I)):
             continue
 
         def sub(m, rep=rep):

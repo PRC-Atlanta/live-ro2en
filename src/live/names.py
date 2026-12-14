@@ -240,7 +240,7 @@ def _ro_match(heard: str, name: str, cued: bool) -> bool:
 
 
 def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
-              given: set[str] = frozenset()) -> tuple[str, list[tuple[str, str]]]:
+              given: set[str] = frozenset(), cap_cued=frozenset()) -> tuple[str, list[tuple[str, str]]]:
     """Map the Romanian recogniser's near-misses of today's names back to the name, before
     translating: 'familia Pha' → 'familia Puha', 'Drago' → 'Dragoș', 'Parascheva' → 'Paraschiva',
     'paraschiva' → 'Paraschiva'. `known` holds folded dictionary words, which are left alone
@@ -248,7 +248,9 @@ def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
     ('familia Pua', 'Dragoș Puva'): «Tată, Fiule și Duhul Sfânt» stays the Trinity (2026-11-08).
     `given` holds folded first names (the proper-names list): a heard first name is another
     person, only respelled (Vadim → Vadym), never turned into a different name (Ioan → Ioana),
-    and a name after «fratele» / «sora» keeps its sex. Returns (text, [(heard, name)])."""
+    and a name after «fratele» / «sora» keeps its sex. `cap_cued`: names (a Bible passage's or story's) for
+    which a capitalised word inside a sentence that is no Romanian word is cue enough («Și Aan s-a luat» →
+    Acan, Joshua 7, 2026-12-13 evening). Returns (text, [(heard, name)])."""
     if not names or not text:
         return text, []
     single = [c for c in candidates(names) if " " not in c and (c in names or fold(c) not in known)]
@@ -286,7 +288,8 @@ def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
                 sex = "m"
             elif gap_ok and prev in _FEMALE_CUES:
                 sex = "f"
-            ok = [c for c in single if _ro_match(w, c, cued and (mid_cap or not is_known))
+            ok = [c for c in single if _ro_match(w, c, cued and (mid_cap or not is_known)
+                                                 or c in cap_cued and mid_cap and not is_known)
                   and not (loose and _ratio(ro_key(w), ro_key(c)) < LOOSE_MIN)
                   and not (f in given and ro_key(w) != ro_key(c))
                   and not (sex and fold(c) in firsts and _female(c) != (sex == "f"))]

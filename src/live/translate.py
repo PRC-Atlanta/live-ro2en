@@ -181,6 +181,33 @@ def persons(text: str, glossary) -> list[str]:
             before = _LIST_BEFORE_RE.search(text[:m.start()])
             if before and is_bible(before.group(1)):  # «pe Moise, Ilie <surname>»: the same family
                 out.append(before.group(1))
+    out += paired_persons(text, is_bible)           # «să nu mai fie Ilie, să nu mai fie Mihai»
+    return list(dict.fromkeys(out))
+
+
+# common Romanian first names that are no Bible name: one next to a Bible name makes that one a person too
+# («să nu mai fie Ilie, să nu mai fie Mihai» → "no longer Elijah, no longer Mihai", 2026-12-13 evening)
+_RO_FIRST = set("""mihai mihaela ion ionel ionuț ionut vasile gheorghe george gică nicu nicolae florin florina marius
+adrian adriana cristian cristi cristina dan dana dorin doina sorin sorina costel costică viorel viorica alin alina
+bogdan radu cătălin catalin ovidiu lucian liviu mircea nelu gigel elena ioana mariana florica lenuța rodica aurel
+aurelia emil emilia valentin valentina sergiu silviu tudor vlad horia ilinca anca camelia ciprian claudiu claudia
+cornel cornelia costin dănuț dragoș dragos eugen eugenia felicia gelu iulian iuliana laurențiu laura lavinia
+lucica marcel marin marian mihăiță mirela monica nicoleta octavian oana petrică romeo sabina sanda silvia simona
+sorinel teodor traian valeriu victor victoria virgil""".split())
+_EXAMPLE_PERSON = re.compile(rf"\b(?:de\s+exemplu|să\s+zicem|zicem|cum\s+ar\s+fi|un\s+oarecare)\s*,?\s*({_CAP})\b")
+
+
+def paired_persons(text: str, is_bible) -> list[str]:
+    """Bible names used as people's names in this piece: next to a common Romanian first name (8 words either
+    side), or given as an example of a person («de exemplu, Ilie»)."""
+    out = [m.group(1) for m in _EXAMPLE_PERSON.finditer(text) if is_bible(m.group(1))]
+    ws = list(re.finditer(r"[^\W\d_]+", text))
+    for i, m in enumerate(ws):
+        w = m.group(0)
+        if not w[:1].isupper() or not is_bible(w):
+            continue
+        if any(x.group(0)[:1].isupper() and x.group(0).lower() in _RO_FIRST for x in ws[max(0, i - 8):i + 9]):
+            out.append(w)
     return list(dict.fromkeys(out))
 
 
@@ -237,6 +264,46 @@ def drop_repeat(prev: str, caption: str, min_words: int = 3) -> str:
     if not best:
         return caption
     return " ".join(cw[best:]).lstrip(" ,;:.-–—")
+
+
+_CONJ_HEAD = {"en": {"but", "and", "for", "so", "then", "now", "therefore", "behold"},
+              "ro": {"dar", "și", "si", "căci", "caci", "iar", "deci", "iată", "iata", "ci"}}
+
+
+def splice_overlap(prev: str, caption: str, lang: str = "en") -> str:
+    """`prev` without its last 1-3 words when the verse caption after it starts with them (after a "But" /
+    "And" of its own): the speaker's own start of the verse, then the published one. 2026-12-13 evening:
+    "God, Jesus says: seek" | "But seek first God's Kingdom" (Mt 6:33), "…His righteousness and all" |
+    "and all these things will be given to you". A word the caption has later only (not at its start) stays."""
+    pw, cw = prev.split(), caption.split()
+    norm = lambda w: re.sub(r"[^\w’']", "", w.lower())   # noqa: E731
+    pk, ck = [norm(w) for w in pw], [norm(w) for w in cw]
+    for k in (3, 2, 1):
+        if len(pk) <= k or len(ck) < k + 1:
+            continue
+        for at in (0, 1):
+            if at == 1 and ck[0] not in _CONJ_HEAD.get(lang, set()):
+                continue
+            if pk[-k:] == ck[at:at + k] and (k > 1 or len(pk[-1]) >= 3):
+                if re.search(r"[.!?;]$", pw[-k - 1]):
+                    continue                            # a whole sentence of the speaker's own before it
+                return " ".join(pw[:-k]).rstrip(" ,")
+    return prev
+
+
+_COLON_KEEP = re.compile(r"^(?:I|God|Lord|Jesus|Christ|[“‘\"«])")
+
+
+def join_verse(prev: str, caption: str) -> str:
+    """The speaker's words and a verse caption that starts a sentence of its own, spliced into the
+    speaker's sentence: a colon between them ("and the Jews had the same privilege No temptation has taken
+    you", 1 Cor 10:13, 2026-12-13 evening → "…the same privilege: no temptation has taken you")."""
+    p, c = prev.rstrip(), caption.lstrip()
+    if not p or not c or re.search(r"[,;:.!?…—–\"”’»]$", p) or not c[:1].isupper():
+        return f"{p} {c}".strip()
+    if not _COLON_KEEP.match(c):
+        c = c[:1].lower() + c[1:]
+    return f"{p}: {c}"
 
 
 def around_verse(around: str, caption: str) -> str:
@@ -371,12 +438,15 @@ def keep_persons(text: str, out: str, glossary) -> str:
         return out
     bible = {fold_diacritics(r["ro"].casefold()): r["en"] for r in getattr(glossary, "rows", [])
              if r["ro"][:1].isupper() and r["ro"].casefold() != r["en"].casefold()}
+    paired = set(paired_persons(text, lambda w: fold_diacritics(w.casefold()) in bible))
     for p in persons(text, glossary):
         first, *rest = p.split()
         en = bible.get(fold_diacritics(first.casefold()))
         if not en or "/" in en:
             continue
-        if rest:
+        if first in paired and not rest:                # every one of it in the piece is the person
+            out = re.sub(rf"\b{re.escape(en)}\b", first, out)
+        elif rest:
             out = re.sub(rf"\b{re.escape(en)}(?=\s+{re.escape(rest[0])}\b)", first, out)
         else:
             out = re.sub(rf"\b(brother|sister|Brother|Sister)((?:\s+(?:pastor|elder|deacon|preacher|evangelist),?)?)\s+"
@@ -609,7 +679,7 @@ class NLLBTranslator:
         if tgt == "ro":
             outs = [en_ro_glossary(t, nllb_ro_fix(t, o)) for t, o in zip(said, outs)]
             if src == "en" and EN_RO_GLOSSARY:
-                outs = [en_ro.after(t, o, b) for t, o, b in zip(said, outs, befores)]
+                outs = [church_words_ro(t, en_ro.after(t, o, b), b) for t, o, b in zip(said, outs, befores)]
         out = " ".join(o for o in outs if o)
         if tgt == "ro" and _AMEN_EN.search(text):
             out = _AMEN_RO_WRONG.sub("Amin", out)
@@ -693,11 +763,23 @@ def prep_en(text: str) -> str:
 _SENT_END = re.compile(r"(?<=[.!?])\s+(?=[\"'“‘(]?[A-Z0-9])|(?<=\w{2}[.!?])\s+(?=(?:and|but|so)\s+\w+\s+\w+\s+\w+)")
 
 
+# a question run on after a statement with no stop between: "Yet your heavenly Father feeds them are you
+# not of more value than they?" → «Totuși, Tatăl vostru ceresc le hrănește.» (the question dropped,
+# 2026-12-13 evening, idea 32): split before the inverted verb
+_RUN_ON_Q = re.compile(r"^(?!\W*(?:what|why|how|who|whom|whose|which|when|where|do|does|did|is|are|was|were|can|could|"
+                       r"will|would|shall|should|have|has|isn't|aren't|don't|doesn't)\b)(.{20,}?[a-z])\s+((?:are|aren't|is|"
+                       r"isn't|do|don't|does|doesn't|will|won't|can|can't|shall)\s+(?:you|we|they)\b[^?]*\?)$", re.I)
+
+
 def split_sentences(text: str) -> list[str]:
     """Sentences of an English piece; very short ones ("Pride.") stay their own sentence, but
-    "Mr. Smith" and "St. Paul" don't split."""
+    "Mr. Smith" and "St. Paul" don't split; a question run on after a statement is its own."""
     out = []
+    parts = []
     for part in _SENT_END.split(text):
+        m = _RUN_ON_Q.match(part.strip())
+        parts += [m.group(1) + ".", m.group(2)[:1].upper() + m.group(2)[1:]] if m else [part]
+    for part in parts:
         if out and re.search(r"\b(?:Mr|Mrs|Ms|Dr|St|Jr|vs|v)\.$", out[-1]):
             out[-1] += " " + part
         elif part.strip():
@@ -773,6 +855,57 @@ def en_ro_glossary(src: str, out: str) -> str:
         o = re.sub(r"\bsă\s+(ne|vă|îi|mă|te|îl|o)\s+(?:afecteze|dezamăgească|eșueze|cedeze|părăsească)\b",
                    r"să \1 lase", o)
         o = re.sub(r"\b(ne|vă|îi|mă|te|îl|o)\s+(?:afectează|dezamăgește|eșuează)\b", r"\1 lasă", o)
+    return o
+
+
+# 2026-12-13 evening (idea 13, a devotional on Mt 6:25-34): Scripture words in plain-language Romanian:
+# "the kingdom of God" → «regatul lui Dumnezeu», "his righteousness" → «dreptatea lui», "his
+# faithfulness" → «fidelitatea sa», "in our youth" (the church's young people) → «tinerețea noastră»
+_KINGDOM_EN = re.compile(r"\bkingdom\s+of\s+(?:God|heaven)\b|\b(?:God's|God’s|the\s+Lord's)\s+kingdom\b|\bthy\s+kingdom\b", re.I)
+_HIS_KINGDOM = re.compile(r"\b(?:his|your)\s+kingdom\b", re.I)     # God's only with God near
+_REGAT = {"regatul": "Împărăția", "regatului": "Împărăției", "regat": "Împărăție", "regatele": "împărățiile"}
+_DREPT = {"dreptatea": "neprihănirea", "dreptății": "neprihănirii", "dreptate": "neprihănire"}
+_FIDEL = {"fidelitatea": "credincioșia", "fidelității": "credincioșiei", "fidelitate": "credincioșie",
+          "loialitatea": "credincioșia", "loialității": "credincioșiei"}
+_GOD_NEAR = re.compile(r"\b(?:God|Lord|Jesus|Christ|Father|He|Him|His)\b|\bkingdom\s+of\s+God\b|\brighteousness\b")
+# "We don't need to … to surrender to him, | and to follow on his path." → «și să-i urmeze calea»: the
+# speaker's "we" kept (să-i urmăm) when the piece only goes on with "and to + verb"
+_SUBJ_1PL = {"urmeze": "urmăm", "predea": "predăm", "asculte": "ascultăm", "caute": "căutăm",
+             "slujească": "slujim", "iubească": "iubim", "roage": "rugăm", "încredințeze": "încredințăm",
+             "laude": "lăudăm", "închine": "închinăm", "ceară": "cerem", "continue": "continuăm",
+             "umble": "umblăm", "trăiască": "trăim", "aștepte": "așteptăm", "facă": "facem", "dea": "dăm",
+             "ducă": "ducem", "pună": "punem", "lase": "lăsăm", "mulțumească": "mulțumim", "creadă": "credem"}
+_SUBJ_1PL_RE = re.compile(r"\b(să(?:-i|-l|-L|-I|\s+îi|\s+îl|\s+ne)?\s*)(" + "|".join(_SUBJ_1PL) + r")\b")
+
+
+def church_words_ro(src: str, out: str, prev: str = "") -> str:
+    """Bible and church words NLLB wrote in plain language, set back by the English (idea 13)."""
+    o = out
+    god = _GOD_NEAR.search(src) or _GOD_NEAR.search(prev)
+    if _KINGDOM_EN.search(src) or (_GOD_NEAR.search(src) and _HIS_KINGDOM.search(src)):
+        o = re.sub(r"\b([Rr])egat(ul|ului|ele)?\b",
+                   lambda m: _cap_like(m.group(0), _REGAT["regat" + (m.group(2) or "")]), o)
+        o = re.sub(r"\bîmpărăți(a|ei|e)\b", lambda m: "Împărăți" + m.group(1), o)
+        o = re.sub(r"\b(Împărăți(?:a|ei))\s+(?:tău|ta|Tău)\b", r"\1 Ta", o)
+        o = re.sub(r"\b(Împărăți(?:a|ei))\s+(?:său|sa)\b", r"\1 Sa", o) if god else o
+    if re.search(r"\brighteousness\b", src, re.I):
+        o = re.sub(r"\b([Dd])rept(atea|ății|ate)\b",
+                   lambda m: _cap_like(m.group(0), _DREPT["drept" + m.group(2)]), o)
+    if re.search(r"\bfaithfulness\b", src, re.I):
+        o = re.sub(r"\b([Ff]idelit(?:atea|ății|ate)|[Ll]oialit(?:atea|ății))\b",
+                   lambda m: _cap_like(m.group(0), _FIDEL[m.group(0).lower()]), o)
+    if god and re.search(r"\bhis\s+(?:righteousness|faithfulness|kingdom)\b", src, re.I):
+        o = re.sub(r"\b(neprihănirea|neprihănirii|credincioșia|credincioșiei|Împărăția|Împărăției)\s+(lui|sa|său)\b",
+                   lambda m: f"{m.group(1)} {'Lui' if m.group(2) == 'lui' else m.group(2).capitalize()}", o)
+        o = re.sub(r"\b(Împărăția)\s+și\s+(neprihănirea)\s+lui\b", r"\1 și \2 Lui", o)
+    if re.search(r"\bour\s+youth\b", src, re.I) and re.search(r"\b(?:church|families|congregation|ministry)\b",
+                                                              f"{prev} {src}", re.I):
+        o = re.sub(r"\b(?:în|la)\s+tinerețea\s+noastră\b", "printre tinerii noștri", o)
+        o = re.sub(r"\btinerețea\s+noastră\b", "tinerii noștri", o)
+        o = re.sub(r"\btinereții\s+noastre\b", "tinerilor noștri", o)
+    if re.match(r"^\W*and\s+to\s+[a-z]+", src, re.I) and \
+            re.search(r"\b(?:we|let's|let\s+us)\b", (re.split(r"(?<=[.!?])\s+", prev.strip()) or [""])[-1], re.I):
+        o = _SUBJ_1PL_RE.sub(lambda m: m.group(1) + _SUBJ_1PL[m.group(2)], o)
     return o
 
 

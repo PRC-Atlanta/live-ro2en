@@ -128,7 +128,17 @@ CHURCH_PHRASES = ["slăvit să fie Domnul", "slăviți să fie", "lăudat să fi
                   # («s-a comparat cu» was boosted too: it pulled «s-ar fi» to «s-a fi» and «s-au» to «s-a» in
                   # br-random-1, WER 4.54 → 4.58 %; phrase_repair mends «s-a cumpărat … cu Dumnezeu» instead)
                   "inima dumitale", "inimii dumitale", "olog", "ologul",
-                  "îți capeți vederea", "împătrit"]
+                  "îți capeți vederea", "împătrit",
+                  # 2026-12-13 evening (ideas 2, 28): «să I se închine» heard «să-i închis» → "to shut it in", «în
+                  # chin» «închin» → "bows in the fire", «pribegească» «privescă», «în versetul» «Universetul»,
+                  # «în nor și în mare» «în N», «conjunctură» «cojocură» → "a game", «îndurare» «durere» →
+                  # "sorrow", «biserica primară» «Briana» (lower case: a capital one made every «biserica»
+                  # «Biserica»); the church's own events said in English inside Romanian announcements
+                  # («s-a descus Play» → "a discussion"). «Numeri» left out: it put an «în» into nelu-suciu
+                  # («din diferite zone în.», WER 2.82 → 2.91 %); `phrase_repair` mends «nu merg capitolul».
+                  "să I se închine", "în chin", "pribegească", "în versetul", "în nor și în mare",
+                  "conjunctură", "îndurare", "biserica primară",
+                  "Fellowship Dinner", "PRC Brass Band", "Christmas Play"]
                   # "Satu Mare" was boosted 12-01 to 12-10: it pulled «Fiul Său» to «Fiul Satu» (4 times);
                   # the town is in glossary.csv
 

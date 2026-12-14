@@ -117,6 +117,58 @@ def passage_words(bible, book: int, chapter: int, top: int = MAX_WORDS) -> list[
 _DF: dict[int, collections.Counter] = {}
 
 
+# --- a Bible story's names, learned when its anchor words are said (idea 2, 2026-12-13 evening) -----------
+# Lev 10 (Nadab and Abihu) told from memory, no chapter announced: «Aaron» and «foc» said, then «Nadab și
+# Abihu» heard «cahni pe Iași»; Joshua 7: «Iosua», «nimicire», then «Acan» heard «Aan» → "Ahithophel". The
+# story's chapter names join the boost and the near-miss repair, as an announced chapter's do.
+import csv
+import pathlib
+
+STORIES_CSV = pathlib.Path(__file__).resolve().parents[2] / "data" / "bible_stories.csv"
+STORY_WINDOW_S = 15 * 60              # the anchor words may be said this far apart
+
+
+def load_stories(path=STORIES_CSV) -> list[dict]:
+    if not pathlib.Path(path).is_file():
+        return []
+    out = []
+    with open(path, encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            groups = [[w.strip() for w in g.split("+") if w.strip()] for g in r["anchors"].split("|")]
+            out.append({"story": r["story"], "book": int(r["book"]), "chapter": int(r["chapter"]),
+                        "anchors": [g for g in groups if g]})
+    return out
+
+
+STORIES = load_stories()
+
+
+class StoryWatch:
+    """The anchor words said in the last STORY_WINDOW_S: `said(text)` returns the stories they now complete
+    (each once a service). An anchor is the start of a folded word (4+ letters: «nimicirea», «Ierihonului»), or
+    the whole word for a short one («ai»)."""
+
+    def __init__(self, stories=None):
+        self.stories = STORIES if stories is None else stories
+        self.seen: dict[str, float] = {}               # anchor -> when last said
+        self.done: set[str] = set()
+        self._anchors = {a for st in self.stories for g in st["anchors"] for a in g}
+
+    def said(self, text: str, now: float | None = None) -> list[dict]:
+        now = time.time() if now is None else now
+        for w in {_fold(x) for x in re.findall(r"[^\W\d_]+", text or "")}:
+            for a in self._anchors:
+                if w == a or len(a) >= 4 and w.startswith(a):
+                    self.seen[a] = now
+        fresh = {a for a, t in self.seen.items() if now - t <= STORY_WINDOW_S}
+        got = []
+        for st in self.stories:
+            if st["story"] not in self.done and any(all(a in fresh for a in g) for g in st["anchors"]):
+                self.done.add(st["story"])
+                got.append(st)
+        return got
+
+
 class Heard:
     """The names learned in this service: `passage` (boost + repair), `welcome` (boost + kept)."""
 

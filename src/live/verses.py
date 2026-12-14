@@ -61,10 +61,16 @@ NEAR_OWN = 2
 NEAR_QUALITY = 0.6
 NEAR_IDF = 4.0          # summed rarity of the current piece's matching content words
 SHOW_QUALITY = 0.85     # a verse is captioned only when the whole piece is the verse and matches this well
+READ_QUALITY = 0.72     # ... or this well, in English, inside the announced verses (another version read, idea 13)
+READ_WORDS = 8          # ... and this many matching words ("Awake, O sleeper": 5, cut at «Deșteaptă-te»)
+READ_EXTRA = 2          # ... with at most this many of the reading's own words before / after the match
 KEEP_LOCK = 4           # pieces a matched passage stays "near" after its last match
 NEAR_VERSES = 4         # verses after the reference (or the last match) searched as "near"
 MIN_SIM = 0.7           # word similarity that counts as a match
 RUN_ON = 4              # words a caption may run on to its clause's end rather than stop on a little word
+INSIDE_WORDS = 12       # a piece after a verse caption that is all that verse's next words (8 until 2026-12-14: «să se
+#                         întoarcă și să dea slavă lui Dumnezeu», Luke 17:18, 9 words, went to the translator)
+RUN_PAST = 8            # words a caption may run past its end to the published partner of a word the speaker said
 MIN_DICE = 0.15         # lexicon strength that anchors a source word to a target word
 CANDIDATES = 6
 RECENT_PIECES = 30      # ~2 min: a verse's words captioned this recently are not captioned again (idea 3)
@@ -243,6 +249,8 @@ class Bible:
                 web.append(r["web"])
                 kjv.append(r["kjv"])
         self.text = {"ro": ro, "en": web}                  # what is shown
+        self._raw = {"ro": [ro], "en": [web, kjv]}          # each stream's own text (its punctuation)
+        self._clauses: dict = {}
         vocab = {"ro": ({}, []), "en": ({}, [])}
         self.streams = {"ro": [_stream("ro", ro, *vocab["ro"])],
                         "en": [_stream("en", web, *vocab["en"]), _stream("en", kjv, *vocab["en"])]}
@@ -253,6 +261,42 @@ class Bible:
             with gzip.open(lex, "rt", encoding="utf-8", newline="") as f:
                 for r in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
                     self.lexicon[(r["ro"], r["en"])] = float(r["dice"])
+
+    def name_partners(self) -> dict[str, set[str]]:
+        """English Bible names (lower case) -> the matching keys of their Romanian forms: a word the WEB writes
+        capitalised mid-sentence twice or more and never in lower case, with its lexicon partners (Dice ≥ 0.5):
+        "ahithophel" -> {"ahitofel"}, "peter" -> {"petru"}. For the check that the translator writes no Bible
+        name the Romanian does not have (idea 2, 2026-12-13 evening: "Ahithophel" for «Aan»)."""
+        if getattr(self, "_partners", None) is None:
+            cap, low = collections.Counter(), set()
+            for t in self.text["en"]:
+                ws = t.split()
+                for i, w in enumerate(ws):
+                    x = re.sub(r"[^A-Za-z]", "", w)
+                    if not x:
+                        continue
+                    if x[:1].islower():
+                        low.add(x.lower())
+                    elif i and not re.search(r"[.!?:;“‘\"]$", ws[i - 1]) and not w[:1] in "“‘\"":
+                        cap[x.lower()] += 1
+            names = {w for w, c in cap.items() if c >= 2 and w not in low and len(w) >= 3}
+            part: dict[str, set[str]] = {w: set() for w in names}
+            for (r, e), d in self.lexicon.items():
+                if e in part and d >= 0.5:
+                    part[e].add(r)
+            self._partners = {w: p for w, p in part.items() if p}
+        return self._partners
+
+    def clause_starts(self, st: "Stream", v: int) -> set[int]:
+        """The word indexes of verse v in stream st that follow a break («,;:.!?»): where a clause starts."""
+        k = (id(st), v)
+        if k not in self._clauses:
+            i = next((q for q, x in enumerate(self.streams[st.lang]) if x is st), 0)
+            text = _lower(self._raw[st.lang][i][v], st.lang)
+            toks = list(_TOK[st.lang].finditer(text))
+            self._clauses[k] = {q for q in range(1, len(toks))
+                                if re.search(r"[,;:.!?]", text[toks[q - 1].end():toks[q].start()])}
+        return self._clauses[k]
 
     def name(self, a: int, b: int) -> str:
         """'Psalms 103:14' or 'Psalms 103:14-15' for verses a..b (same chapter)."""
@@ -284,6 +328,7 @@ class Match:
     lead: str = ""               # the published words from the start of its sentence to the caption's
     #                              first word, when the caption starts mid-sentence (idea 3, 2026-11-29)
     inside: bool = False         # the piece is more words of the verse just captioned (idea 3)
+    read: bool = False           # an English reading of the announced verses in another version (idea 13)
 
     def log(self) -> dict:
         d = {"ref": self.ref, "score": self.score, "words": self.words, "near": self.near}
@@ -293,6 +338,8 @@ class Match:
             d["lead"] = self.lead
         if self.inside:
             d["inside"] = True
+        if self.read:
+            d["read"] = True
         if not self.caption and not self.inside:
             d["held"] = True
         return d
@@ -307,7 +354,7 @@ def shown(m: "Match") -> bool:
     caption yet) is translated too: the next one may not qualify, and its words would be lost."""
     if m.inside:
         return True
-    return bool(m.caption) and not m.before and not m.after and m.score >= SHOW_QUALITY
+    return bool(m.caption) and not m.before and not m.after and (m.score >= SHOW_QUALITY or m.read)
 
 
 def align(w: list[str], r: list[str]) -> list[tuple[int, int, float]]:
@@ -533,6 +580,8 @@ class Matcher:
         if out is not None and out.caption and len(out.caption.split()) < SHORT_CAPTION \
                 and not out.inside and not self._in_ref(ref):
             out.caption = ""                            # "feet yet." for the stutter «picioare nuț» (2026-11-08)
+        if out is not None and not shown(out) and src == "en":
+            out = self._read_aloud(out, ref)
         if out is not None and not shown(out):
             self.done, self.next_src, self.lock, self.lock_left = saved
             out = None                                  # translated as usual, as if never matched
@@ -542,6 +591,39 @@ class Matcher:
         self.prev_verse = out is not None
         self.tail, self.pending_tail = self.pending_tail, None
         return out
+
+    def _read_aloud(self, out: "Match", ref) -> "Match":
+        """An English reading of the announced verses in another version than WEB / KJV (the NKJV:
+        "Look at the birds of the air, for they neither sow nor reap", Matthew 6:25-34 read in the
+        2026-12-13 evening devotional, idea 13): the Cornilescu caption for a looser match (READ_QUALITY),
+        with the reading's own short extra words around it taken as part of the verse ("Look at" before
+        «Uitați-vă la păsările cerului», "stature?" after «la înălțimea lui?»). Only inside the
+        announced verse range, so a sermon's paraphrase elsewhere is still translated."""
+        if not out.caption or out.inside or out.score < READ_QUALITY or out.words < READ_WORDS or self.last_span is None \
+                or ref is None or ref.book is None or not ref.verse:
+            return out
+        bk = next((i + 1 for i, x in enumerate(scripture.BOOKS) if x is ref.book), None)
+        lo, hi = ref.verse, ref.verse_end or ref.verse
+        for v in self.last_span:
+            b, ch, n = self.bible.refs[v]
+            if b != bk or ch != ref.chapter or not lo <= n <= hi:
+                return out
+        before, after = out.before.split(), out.after.split()
+        # a caption from the verse's first word: the words before it are its opening, said otherwise
+        # ("Look at the birds" for «Uitați-vă la păsările cerului»)
+        first = self.bible._raw["ro"][0][self.last_span[0]].lstrip(" \"'„«‘")
+        starts = first.startswith(out.caption[:15])
+        if len(before) > (READ_EXTRA + 2 if out.lead or starts else READ_EXTRA) or len(after) > READ_EXTRA:
+            return out
+        # words after it only when the caption ends its clause (it says them otherwise: "stature?" for «la
+        # înălțimea lui?»), not "O sleeper" after «Deșteaptă-te» (Ephesians 5:14, «tu, care dormi» left out)
+        if after and not _BREAK.search(out.caption.rstrip("”’\"»")[-1:]):
+            return out
+        # the lead is what these words said ("Therefore do not worry" = «Nu vă îngrijorați dar,»), unless it is
+        # much longer: then it was said in the piece before («Fugi de poftele tinereții…» for "along along")
+        take = bool(before and out.lead) and len(out.lead.split()) <= len(before) + 2
+        return dataclasses.replace(out, caption=f"{out.lead} {out.caption}" if take else out.caption, before="",
+                                   after="", read=True, lead="" if take else out.lead)
 
     def take_tail(self, text: str, src: str = "ro") -> str:
         """The text without its first words when they are the verse's last words, already captioned
@@ -619,7 +701,7 @@ class Matcher:
         after Neh 4:20's caption "you will hear." The verse's published words that come next, up to their
         break, are its caption (when they come within a few words); otherwise it is shown as nothing
         (the published text already said it)."""
-        if self.lock is None or not 0 < len(piece) <= 8 or self.bible is None:
+        if self.lock is None or not 0 < len(piece) <= INSIDE_WORDS or self.bible is None:
             return None
         first = text.lstrip(" \"„“«([-–—")[:1]
         if not first.islower():
@@ -742,7 +824,7 @@ class Matcher:
         ahead = None
         if i1 == len(piece) - 1 and 0 < vhi - 1 - p1 <= TAIL_WORDS and int(st.verse[vhi - 1]) == int(st.verse[p1]):
             ahead, p1 = (st, p1 + 1, vhi), vhi - 1
-        out, done, ends, shown_to, lead_ws = [], self.done, False, [], []
+        out, done, ends, shown_to, lead_ws, lost = [], self.done, False, [], [], None
         after_text = text[piece[i1][2]:]
         stops = i1 == len(piece) - 1 and bool(re.match(r"\s*[,;:.!?…]", after_text) or not after_text.strip())
         for v in range(va, vz + 1):
@@ -757,8 +839,21 @@ class Matcher:
             if t0 < len(ws) - 1 and _END.search(ws[t0]) and not any(s <= i < e and j == t0 for i, j, _ in cands):
                 t0 += 1                                     # landed on the end of the sentence before
             floor = max([q for q in range(1, t0 + 1) if _END.search(ws[q - 1])], default=0)
+            # the speaker starts at a clause of the verse: the caption starts at the published text's sentence
+            # near it. Mt 6:32 "For your heavenly Father knows…" (2026-12-13 evening, English → Romanian):
+            # its "all these things" is in Cornilescu's first sentence («Fiindcă toate aceste lucruri
+            # neamurile le caută.»), which the speaker never read, and was put in
+            snap = None
+            if v == va and not redo and s > 0 and s in self.bible.clause_starts(st, v):
+                # forward only: back, the speaker's words before the caption already say it (James 4:7 "submit to
+                # God resist the devil," | «Împotriviți-vă diavolului,», 2026-12-13 morning) and the lead trims them
+                near = [q for q in range(t0 + 1, min(len(ws), t0 + 5)) if _END.search(ws[q - 1])]
+                q = min(near, key=lambda q: abs(q - t0)) if near else None
+                # never past words the speaker said («nu te teme» = "Don’t be afraid.", Isaiah 41:13)
+                if q is not None and not any(s <= i < e and t0 <= j < q for i, j, _ in cands):
+                    snap = t0 = q
             said = [j for i, j, _ in cands if s <= i < e and floor <= j < t0]
-            if said:                                        # "le este rânduit" → "it is appointed for men"
+            if said and snap is None:                       # "le este rânduit" → "it is appointed for men"
                 t0 = max(min(said), t0 - WIDEN)             # (never forward: that would run ahead)
             for _ in range(2):                              # "it is" before "appointed"
                 if t0 > 0 and ks[t0 - 1] and ks[t0 - 1] <= _STOP[tgt] and not _BREAK.search(ws[t0 - 1][-1:]) \
@@ -798,6 +893,31 @@ class Matcher:
                     t1 = next((q + 1 for q in range(k, min(k + 5, len(ws))) if _BREAK.search(ws[q][-1:])),
                               min(k + 2, len(ws)))
                     ends = t1 >= len(ws)
+            # the speaker said words whose published partners come after the caption's end, in the same
+            # sentence: the two texts order the clause differently (1 Cor 10:5 «totuși cei mai mulți dintre ei
+            # n-au fost plăcuți lui Dumnezeu» → "However with most of them," and "God was not well pleased"
+            # left out, twice on 2026-12-13 evening: the sermon's point lost). The caption runs on to them.
+            if v == vz and not ends and t1 > t0 and not _END.search(ws[t1 - 1]):
+                sent_end = next((q for q in range(t1, len(ws)) if _END.search(ws[q])), len(ws) - 1)
+                by_src: dict = {}
+                # not a word the verse says again later, unsaid yet ("Draw near to God, and he will draw near
+                # to you": "near" ran the caption on to the second clause, then said again, 2026-12-13 morning)
+                later = {st.keys[f + q] for q in range(e, n)}
+                for i, j, _ in cands:
+                    if s <= i < e and st.keys[f + i] not in later:
+                        by_src.setdefault(i, []).append(j)
+                past = [max(js) for js in by_src.values() if min(js) >= t1 and max(js) <= min(sent_end, t1 + RUN_PAST)]
+                # the speaker's «nu» in the verse and none in the caption: the verse's own not / no / never
+                # in the same sentence (18:49:23, «…nu au fost plăcuți lui» | «Dumnezeu»: the lexicon links
+                # neither «plăcuți» nor «nu» to "pleased" / "not")
+                said_neg = any(st.keys[f + i] in _NEG_TGT[src] for i in range(s, min(e, n)))
+                if said_neg and not any(ks[q] & _NEG_TGT[tgt] for q in range(t0, t1)):
+                    past += [q for q in range(t1, min(sent_end, t1 + RUN_PAST) + 1) if ks[q] & _NEG_TGT[tgt]][:1]
+                if past:
+                    k = max(past)
+                    t1 = next((q + 1 for q in range(k, min(k + 5, len(ws))) if _BREAK.search(ws[q].rstrip("”’\"»")[-1:])),
+                              k + 1)
+                    ends = t1 >= len(ws)
             if done is not None and done[0] == v:
                 t0 = done[1] if t0 - done[1] <= 2 else t0  # go on where the last caption stopped
             seen = self.recent.get(v)
@@ -825,6 +945,17 @@ class Matcher:
                 out.append(" ".join(ws[t0:t1]))
                 done = (v, t1)
                 shown_to.append((v, t1))
+            elif v == vz and vz > va and e > s:
+                lost = v                                    # the next verse's first words said, none captioned
+        # «…nu l-au primit.» | «Dar tuturor acelora care l-au primit…» (John 1:11-12, 2026-12-13 evening):
+        # «Dar tuturor acelora» counted as verse 12 but captioned as nothing, so "But as many as" was lost.
+        # Those words go back to the translator with the rest of the piece, and the match ends a verse before.
+        back = None
+        if lost is not None:
+            q = next((q for q, (i, j) in enumerate(mine) if int(st.verse[lo + j]) == lost), None)
+            if q is not None and (mine[q][0] - h > i0 or redo and mine[q][0] - h == i0):
+                back = mine[q][0] - h
+                vz = lost - 1
         self.lock, self.lock_left = (va, vz), KEEP_LOCK
         caption = display(" ".join(out), tgt)
         n_words = len(caption.split())
@@ -848,5 +979,8 @@ class Matcher:
             #                                                 next words of the verse, mis-heard or cut
         if 0 < i0 < 3 and before and None not in edge(lead, vlo, vhi):
             before = ""
+        if back is not None:
+            after = text[piece[back][1]:].strip(" ,;:-–—")
+            self.next_src, self.pending_tail = (st, int(st.first[lost])), None
         return Match(b.name(va, vz), m["quality"], m["words"], caption, "" if redo else before, after,
                      m["near"], replace_prev=redo, lead=display(" ".join(lead_ws), tgt) if lead_ws else "")
