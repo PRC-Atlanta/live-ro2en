@@ -36,7 +36,8 @@ ENGINE_SCRIPT = HERE / "engine.py"       # tests point this at an engine without
 ENGINE_CFG_KEYS = ("vad_threshold", "min_pause_ms", "max_clause_s", "partial_every_s", "min_commit_s",
                    "max_commit_s", "context_s", "lookahead_words", "timed_commit", "commit_edge_s", "audio_watchdog_s",
                    "digital_silence_s", "stt_backlog_s", "catchup_max_s", "level_hz", "input_gain_db",
-                   "input_gain_auto", "input_gain_target_db", "ro_name_boost")
+                   "input_gain_auto", "input_gain_target_db", "ro_name_boost",
+                   "mlx_cache_limit_mb", "release_idle_s")
 RESTARTS, RESTART_WINDOW_S = 2, 600.0    # automatic engine restarts allowed per window (long
                                          # enough to catch a crash on every model load, ~30 s)
 RESTART_WAIT_S = 180.0                   # a crash while a switch/Start holds _control waits this long
@@ -241,7 +242,11 @@ class LifecycleMixin:
                         have = {s: spares.pop(s) for s in set(direction_specs(self.lc).values()) if s in spares}
 
                 def load(spec, direction):             # one per direction when the profile says so
+                    import memory
+                    memory.limit_cache(float(self.lc.get("mlx_cache_limit_mb", 0) or 0))
                     tr = make_translator(spec)
+                    if hasattr(self, "_pin_weights"):
+                        self._pin_weights(tr)
                     tr.translate(WARMUP[direction], *direction, self.gloss)    # warm-up
                     return tr
                 tr = assemble(self.lc, have, load)
@@ -862,6 +867,8 @@ class LifecycleMixin:
                     self._warn(ev["msg"])
                     self._english_unavailable = True
                     self._elog({"event": "mode", "mode": ev["mode"], "msg": ev["msg"]})
+                elif t == "memory":                  # the engine handed cached GPU memory back
+                    self._elog({"event": "memory", "proc": "engine", **{k: v for k, v in ev.items() if k != "type"}})
                 elif t == "backlog":
                     self.stt_behind = None if ev["ok"] else ev["msg"]
                     self._elog({"event": "backlog", "ok": ev["ok"], "s": ev["s"]})

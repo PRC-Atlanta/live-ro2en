@@ -244,6 +244,7 @@
       "error":   {"built": true,  "fields": {"where": {"enum": ["transcribe", "audio input", "engine"]}, "msg": "str"}},
       "mode":    {"built": true,  "fields": {"mode": "str", "msg": "str"}},
       "backlog": {"built": true,  "fields": {"ok": "bool", "s": "num", "msg": "str"}},
+      "memory":  {"built": true,  "fields": {"action": "str", "why": "str", "before": "obj", "after": "obj"}},
       "audio":   {"built": true,  "fields": {"ok": "bool", "fault": {"enum": ["no_frames", "digital_silence", "mic_denied", null]}, "msg": "str"}},
       "loading": {"built": true, "owner": "S1", "fields": {"label": "str", "pct": "num"}},
       "level":   {"built": true, "owner": "S1", "fields": {"rms_db": "num", "peak_db": "num", "speech": "bool", "gain_db": "num", "auto": "bool", "t": "num"},

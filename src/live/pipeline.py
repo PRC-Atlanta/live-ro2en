@@ -496,6 +496,9 @@ class PipelineMixin:
         self._spare_tr: dict = {}              # translator spec -> loaded translator (hot switch)
         self._spare_lock = threading.Lock()    # a spare being kept warm is not handed over mid-call
         self._tr_used: dict = {}               # id(translator) -> when it last ran (keep-warm)
+        self._mt_last_real = 0.0               # when a phrase was last translated (not a keep-warm ping)
+        self._mt_released = True               # cached GPU memory handed back since then
+        self._pinned_mb = 0.0                  # MLX translator weights kept wired (memory.pin)
         self._keepalive: threading.Thread | None = None
         self._recent_out: collections.deque = collections.deque(maxlen=2)   # (source key, output key)
         self._current: dict | None = None      # the clause the worker is on (backlog)
@@ -575,7 +578,10 @@ class PipelineMixin:
 
     def _load_one(self, spec: str, lc: dict, direction: tuple = ("ro", "en")):
         """Translator `spec` loaded and warmed up in the direction it serves (outside _proc_lock)."""
+        import memory
+        memory.limit_cache(float(self.lc.get("mlx_cache_limit_mb", 0) or 0))
         tr = translate.make_translator(spec)
+        self._pin_weights(tr)
         if hasattr(tr, "context_clauses"):
             tr.context_clauses = int(lc.get("context_clauses", 2))
         tr.translate(translate.WARMUP[direction], *direction, self.gloss)    # warm-up
@@ -597,6 +603,48 @@ class PipelineMixin:
     def _live_members(self) -> dict:
         """spec -> loaded translator of the current profile (one, or one per direction)."""
         return translate.members(self.tr, self.lc)
+
+    def _pin_weights(self, tr) -> None:
+        """Keep an MLX translator's weights wired (live.mlx_wired_mb: auto = the weights of every
+        MLX translator loaded, plus 512 MB; a number = that many MB; 0 = off), so macOS never
+        pages them out between phrases."""
+        mb = getattr(tr, "weights_mb", lambda: 0)()
+        if not mb:
+            return
+        import memory
+        v = self.lc.get("mlx_wired_mb", 0)
+        self._pinned_mb += mb
+        want = (self._pinned_mb + 512) if v == "auto" else float(v or 0)
+        got = memory.pin(want)
+        if got:
+            self._mem_note({"action": "wired", "limit_mb": round(got / memory.MB), "weights_mb": round(self._pinned_mb)})
+
+    def _mem_note(self, rec: dict) -> None:
+        """A memory event in the service log (and on stderr: the log may not be open yet)."""
+        rec = {"event": "memory", "proc": "app", **rec}
+        print(json.dumps(rec), file=sys.stderr, flush=True)
+        try:
+            self._log_event(rec)
+        except Exception:                        # noqa: BLE001 - no log yet (loading)
+            pass
+
+    def _release_if_idle(self, now: float) -> bool:
+        """Hand the translators' cached GPU memory back once no phrase has been translated for
+        live.release_idle_s (0 = never). Only between calls (_proc_lock free)."""
+        idle = float(self.lc.get("release_idle_s", 0) or 0)
+        if not idle or self._mt_released or now - self._mt_last_real < idle:
+            return False
+        if not self._proc_lock.acquire(blocking=False):
+            return False
+        try:
+            import memory
+            before = memory.release()
+            self._mt_released = True
+            self._mem_note({"action": "released", "why": f"{now - self._mt_last_real:.0f} s without a phrase",
+                            "before": before, "after": memory.cached_mb()})
+            return True
+        finally:
+            self._proc_lock.release()
 
     def _last_used(self, tr) -> float:
         """When the loaded translator `tr` last ran (as the live translator, a member or a spare)."""
@@ -625,10 +673,11 @@ class PipelineMixin:
         weights stay in memory: after ~20 min as an unused spare, Gemma's first phrase took
         ~27 s (paged out). The live translator only when it is free; its context is kept.
         Returns how many were touched."""
+        now = time.time() if now is None else now
+        self._release_if_idle(now)
         every = float(self.lc.get("translator_keepalive_s", 60) or 0)
         if not every:
             return 0
-        now = time.time() if now is None else now
         n = 0
         for tr in list(self._spare_tr.values()):
             if now - self._tr_used.get(id(tr), 0) < every:
@@ -1746,6 +1795,7 @@ class PipelineMixin:
         engine = "local" if tr is self.tr else "local_fallback" if "local" in used else "ai"
         if "local" in used:
             self._tr_used[id(self.tr)] = time.time()
+        self._mt_last_real, self._mt_released = time.time(), False
         src_info["engine"] = engine
         if engine == "local_fallback":
             src_info["engine_reason"] = getattr(tr, "last_reason", None)

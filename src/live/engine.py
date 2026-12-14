@@ -683,6 +683,8 @@ class Engine:
         # interface) for this long is reported; a real quiet room still has a noise floor
         self.no_audio_s = float(cfg.get("audio_watchdog_s", 2.0))
         self.silent_s = float(cfg.get("digital_silence_s", 10.0))
+        # hand the recognisers' cached GPU memory back after this much silence (0 = never)
+        self.release_idle_s = float(cfg.get("release_idle_s", 0) or 0)
         # speech-recognition backlog (live input only): when frames are dequeued more than
         # backlog_s after capture, short pauses are skipped while queued audio remains, so the
         # backlog is recognised in fewer, longer calls (up to catchup_max_s of audio each)
@@ -737,6 +739,11 @@ class Engine:
                     self.backlog_s = float(v)
                 elif k == "catchup_max_s":
                     self.catchup_max = int(float(v) * SR / FRAME)
+                elif k == "release_idle_s":
+                    self.release_idle_s = float(v or 0)
+                elif k == "mlx_cache_limit_mb":
+                    import memory
+                    memory.limit_cache(float(v or 0))
                 elif k == "lookahead_words":
                     for c in ctxs:
                         c.hold_words = int(v)
@@ -785,6 +792,11 @@ class Engine:
         with self._id_lock:
             self.n += 1
             return self.n
+
+    def _release(self, why: str) -> None:
+        import memory
+        before = memory.release(getattr(self.stt, "lock", None))
+        emit({"type": "memory", "action": "released", "why": why, "before": before, "after": memory.cached_mb()})
 
     def _refuse(self, mode: str) -> None:
         emit({"type": "mode", "mode": "ro-en",
@@ -865,6 +877,12 @@ class Engine:
         last_voiced = 0.0
         last_partial = 0.0
         quiet_next = QUIET_STEP_S                        # the next silence length to report (`quiet`)
+        released = False                                 # cached GPU memory handed back since the last speech
+
+        def release(why: str) -> None:
+            nonlocal released
+            released = True
+            self._pool.submit(self._release, why)        # after a running partial, never during it
 
         def commit_all() -> None:
             nonlocal frames, probs, times
@@ -909,6 +927,8 @@ class Engine:
                     elif not on and listening:           # Stop: commit what was said, then hold
                         commit_all()
                         listening = False
+                        if getattr(self, "release_idle_s", 0):
+                            release("stop")
                     emit({"type": "listen", "on": listening})   # after the last clause of the run
                     continue
                 if "cfg" in item:
@@ -962,6 +982,8 @@ class Engine:
             if not frames and p < self.pt.threshold:
                 pre = (pre + [(ts, fr)])[-self.pre_roll:]
                 self.pt.push(p)
+                if getattr(self, "release_idle_s", 0) and not released and ts - (last_voiced or ts) >= self.release_idle_s:
+                    release(f"{self.release_idle_s:.0f} s quiet")
                 # everything said is sent: how long the silence after it has lasted (the pipeline's
                 # sentence buffer sends a sentence that ended here without waiting for the next piece)
                 if last_voiced and quiet_next <= QUIET_MAX_S and ts - last_voiced >= quiet_next:
@@ -970,6 +992,7 @@ class Engine:
                 continue
             if p >= self.pt.threshold:
                 quiet_next = QUIET_STEP_S
+                released = False
             if not frames:
                 times = [t for t, _ in pre]
                 frames = [f for _, f in pre]
@@ -1036,6 +1059,8 @@ def main(make_engine=None) -> None:
     import awake
     awake.hold("Live RO2EN speech recognition")   # a napped engine fell minutes behind
     cfg = json.loads(a.cfg)
+    import memory
+    memory.limit_cache(float(cfg.get("mlx_cache_limit_mb", 0) or 0))   # Parakeet (MLX)
     if a.no_partials:
         cfg["partial_every_s"] = 0
     stop = threading.Event()

@@ -859,6 +859,11 @@ class MLXLLMTranslator:
         self._kv = None                           # prompt cache: the model state after `_kv_ids`
         self._kv_ids: list[int] = []
 
+    def weights_mb(self) -> float:
+        """The model's weights in MB (what memory.pin keeps wired)."""
+        from mlx.utils import tree_flatten
+        return sum(v.nbytes for _, v in tree_flatten(self.model.parameters())) / (1 << 20)
+
     def reset_context(self):
         """Forget the previous sentences (after Show, a profile switch or a new service), and with them
         everything else this service taught the translator: the reference being read, the verse
