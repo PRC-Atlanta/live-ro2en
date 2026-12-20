@@ -93,7 +93,7 @@ class VoiceMixin:
     # --- settings -----------------------------------------------------------------------------
     def _voice_cfg_msg(self) -> dict:
         v = self.voice_cfg()
-        return {k: v[k] for k in SENT_KEYS if k in v}
+        return {**{k: v[k] for k in SENT_KEYS if k in v}, "en": {"enabled": True}}   # both directions, always
 
     def voice_model_ready(self) -> bool:
         try:
@@ -194,7 +194,8 @@ class VoiceMixin:
         while time.time() < end and self.voice is not None and self.voice.poll() is None:
             st = self._voice_status
             idle = not st.get("queue_n") and st.get("playing_sid") is None \
-                and not any(b.parts for b in self._speech_builders.values()) and not self._speech_q
+                and not any(b.parts for b in self._speech_builders.values()) and not self._speech_q \
+                and not getattr(self, "_speech_aside", None)
             quiet = quiet + 1 if idle else 0
             if quiet >= 4:                              # idle over three status reports in a row
                 return True
@@ -620,10 +621,15 @@ class VoiceMixin:
         return 200, self.state()
 
     def _voice_settings_changed(self, changed: dict):
-        keys = [k for k in changed if k.startswith("voice.")]
+        if "voice.summaries" in changed and self.voice_enabled():
+            try:
+                self._voice_state_now()                 # "summarizer" now, not at the next second's state
+            except Exception:                           # noqa: BLE001
+                pass
+        keys = [k for k in changed if k.startswith("voice.") and k != "voice.summaries"]
         if not keys:
             return
-        restart = any(k in ("voice.port", "voice.threads", "voice.en.enabled") or k.startswith("voice.voices")
+        restart = any(k in ("voice.port", "voice.threads") or k.startswith("voice.voices")
                       for k in keys)
         fresh = "voice.enabled" in keys                 # off and on again: the operator's way out of voice_stopped
         threading.Thread(target=self._voice_apply, args=(restart, fresh), daemon=True, name="voice-settings").start()

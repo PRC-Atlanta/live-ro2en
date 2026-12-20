@@ -51,7 +51,7 @@ WATCH = ('trap \'kill $c 2>/dev/null; exit\' TERM; c=; '
          'while kill -0 "$3" 2>/dev/null; do '
          'if [ -z "$c" ] || ! kill -0 $c 2>/dev/null; then '
          'dns-sd -R "$1" ' + SERVICE + ' local "$2" v=1 >/dev/null 2>&1 & c=$!; fi; '
-         'sleep ${LIVE_BONJOUR_TICK_S:-2}; done; kill $c 2>/dev/null')
+         'sleep ${LIVE_BONJOUR_TICK_S:-2}; done; kill $c 2>/dev/null; exit 0')   # dns-sd may be gone already
 
 
 def new_pin() -> str:

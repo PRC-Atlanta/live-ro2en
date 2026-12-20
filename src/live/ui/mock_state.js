@@ -28,14 +28,14 @@ export function baseState() {
     display: { size: "large", lines: 2, colors: "white_on_black", network: false, show_hidden: false, remote: false, url: null, network_error: null },
     remote: { enabled: false, pin: null, clients: 0 },
     ai: { selected: "local", state: "local", available: true, key_source: "keychain", model: "claude-haiku-5-5",
-          reason: null, down_s: null, latency_median_s: null,
+          summaries: { selected: "local", state: "local" }, reason: null, down_s: null, latency_median_s: null,
           used: { ai: { phrases: 0, s: 0 }, local: { phrases: 0, s: 0 }, local_fallback: { phrases: 0, s: 0 } } },
     voice: { enabled: false, state: "off", behind_s: null, listeners: { ro: 0, en: 0 }, en: true, mix: true, url: null, port: 8767,
              model: null, summarizer: false, error: null,
              session: { items: 0, delay_median_s: null, within_10s_pct: null, summaries: 0, summaries_refused: 0, cut: 0,
                         peak_listeners: { ro: 0, en: 0 } } },
     pace: { state: "ok", behind_s: null }, backlog: { n: 0, oldest_s: null },
-    paused: false, held: false, song: false, song_auto: false, problem: null, auto_actions: [],
+    paused: false, held: false, song: false, song_auto: false, song_detect: false, problem: null, auto_actions: [],
     elapsed_s: null, first_word_ok_pct: null, rehearsal: false, session_terms_n: 0, corrections_n: 0, preflight: null,
   };
 }
@@ -74,7 +74,7 @@ for (const [code, severity] of Object.entries(PROBLEMS)) {
 export function startMock(store, name = "live") {
   const fn = SCENARIOS[name] || SCENARIOS.live;
   let t = 0;
-  const tick = () => store.set({ ...baseState(), ...fn(t++), ...mockBackend.over });   // + what the operator changed
+  const tick = () => store.set(withSettings({ ...baseState(), ...fn(t++), ...mockBackend.over }));   // + what the operator changed
   tick();
   return setInterval(tick, 250);
 }
@@ -117,10 +117,9 @@ const MOCK_FIELDS = {
   "propresenter.stage_message": { group: "propresenter", type: "bool", apply: "now" },
   "propresenter.health_every_s": { group: "propresenter", type: "int", min: 0, max: 60, apply: "launch" },
   "ai.enabled": { group: "basic", type: "bool", apply: "now", default: false },
-  "ai.catchup": { group: "basic", type: "bool", apply: "now", default: false },
   "ai.timeout_s": { group: "advanced", type: "num", min: 1.0, max: 6.0, apply: "now", default: 2.5 },
   "voice.enabled": { group: "voice", type: "bool", apply: "now", default: false },
-  "voice.en.enabled": { group: "voice", type: "bool", apply: "now", default: true },
+  "voice.summaries": { group: "voice", type: "enum", choices: ["off", "local", "ai"], apply: "now", default: "local" },
   "voice.speed": { group: "voice", type: "num", min: 1.0, max: 1.5, apply: "now", default: 1.25 },
   "voice.speed_max": { group: "voice", type: "num", min: 1.0, max: 1.75, apply: "now", default: 1.5 },
   "voice.port": { group: "voice", type: "int", min: 1024, max: 65535, apply: "now", default: 8767 },
@@ -166,8 +165,8 @@ const MOCK_DEFAULTS = {
   "propresenter.health_every_s": 5, "live.keep_both_translators": "auto", "live.engine_restarts": 2,
   "propresenter.enabled": true, "display.size": "large", "display.lines": 2, "display.colors": "white_on_black",
   "display.network": false, "display.show_hidden": false, "display.remote": false,
-  "ai.enabled": false, "ai.catchup": false, "ai.timeout_s": 2.5,
-  "voice.enabled": false, "voice.en.enabled": true, "voice.speed": 1.25, "voice.speed_max": 1.5, "voice.port": 8767,
+  "ai.enabled": false, "ai.timeout_s": 2.5,
+  "voice.enabled": false, "voice.summaries": "local", "voice.speed": 1.25, "voice.speed_max": 1.5, "voice.port": 8767,
 };
 // model_lock.py items: each profile includes the ones before it
 const MOCK_MODELS = [
@@ -342,7 +341,13 @@ const LOG = "2026-10-25_10-02-11.jsonl";
 // the /ws state the scenario shows now, for the endpoints that answer with the new state
 function stateNow() {
   const fn = SCENARIOS[mockBackend.name] || SCENARIOS.live;
-  return { ...baseState(), ...fn(0), ...mockBackend.over };
+  return withSettings({ ...baseState(), ...fn(0), ...mockBackend.over });
+}
+// the Music knob follows Settings (live.song_detect), as in the app
+function withSettings(st) {
+  let v;
+  try { mockBackend.ensure(); v = mockBackend.value("live.song_detect"); } catch { v = undefined; }
+  return typeof v === "boolean" && !("song_detect" in mockBackend.over) ? { ...st, song_detect: v } : st;
 }
 // the Live screen's actions change the practice state like the real ones (not saved)
 const live = (patch = {}) => { Object.assign(mockBackend.over, patch); return status(200, stateNow()); };
@@ -506,13 +511,22 @@ export async function mockApi(method, path, body = {}) {
     case "POST blank": case "POST clear": case "POST reconnect": case "POST layout": return live();
     case "POST remote/pin": return live({ remote: B.remote(true) });
     case "POST engine": {
-      if (!["ai", "catchup", "local"].includes(body.engine)) return status(400, { error: "bad_request", detail: "engine must be ai, catchup or local" });
+      if (!["ai", "catchup", "local"].includes(body.engine)) return status(400, { error: "bad_request", detail: "engine must be ai or local" });
       const cur = stateNow().ai;
       if (body.engine !== "local" && !cur.available) return status(409, { error: "no_key", detail: "Add an Anthropic API key in Settings first." });
-      return live({ ai: { ...cur, selected: body.engine, state: body.engine } });
+      const sel = body.engine === "ai" ? "ai" : "local";
+      return live({ ai: { ...cur, selected: sel, state: sel,
+                          ...(body.engine === "catchup" ? { summaries: { selected: "ai", state: "ai" } } : {}) } });
+    }
+    case "POST summaries": {
+      if (!["off", "local", "ai"].includes(body.summaries)) return status(400, { error: "bad_request", detail: "summaries must be off, local or ai" });
+      const cur = stateNow().ai;
+      if (body.summaries === "ai" && !cur.available) return status(409, { error: "no_key", detail: "Add an Anthropic API key in Settings first." });
+      return live({ ai: { ...cur, summaries: { selected: body.summaries, state: body.summaries } } });
     }
     case "POST ai/key":
-      if (body.key === null) return live({ ai: { ...stateNow().ai, available: false, key_source: null, selected: "local", state: "local" } });
+      if (body.key === null) return live({ ai: { ...stateNow().ai, available: false, key_source: null, selected: "local", state: "local",
+                                                 summaries: { selected: "local", state: "local" } } });
       if (typeof body.key !== "string" || !/^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(body.key))
         return status(400, { error: "bad_request", detail: "That does not look like an Anthropic API key (sk-ant-…)." });
       return live({ ai: { ...stateNow().ai, available: true, key_source: "keychain" } });
@@ -591,8 +605,8 @@ const voiceOf = (state, listeners, behind = null) => ({
   url: "http://192.168.1.20:8767/", port: 8767, model: true, summarizer: true, error: null,
   session: state === "stopped" ? SESSION0 : { items: 212, delay_median_s: 4.6, within_10s_pct: 93, summaries: 3, summaries_refused: 2, cut: 1,
                                                peak_listeners: { ro: 16, en: 4 } } });
-const aiOf = (selected, state) => ({
-  selected, state, available: true, key_source: "keychain", model: "claude-haiku-5-5", reason: null, down_s: null,
+const aiOf = (selected, state, summaries = "local") => ({
+  selected, state, summaries: { selected: summaries, state: summaries }, available: true, key_source: "keychain", model: "claude-haiku-5-5", reason: null, down_s: null,
   latency_median_s: state === "ai" ? 0.9 : null,
   used: { ai: { phrases: 180, s: 1500 }, local: { phrases: 20, s: 170 }, local_fallback: { phrases: 6, s: 52 } } });
 const withLevel = (t, lvl, opts) => {

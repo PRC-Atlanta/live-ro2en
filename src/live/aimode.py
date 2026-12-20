@@ -1,9 +1,11 @@
-"""The AI / Local knob (docs/live_voice_plan.md "AI translation"): which engine translates the captions
-and writes the voice's summaries. Local = the profile's own models (NLLB, Gemma), nothing leaves the
-Mac. AI = Claude Haiku 5.5 through ai.Engine, with the local models as a hot spare (translate.
-HybridTranslator falls back per phrase). AI Catchup (`ai.catchup`) = the local models translate and
-only Live Voice's catch-up summaries go to the AI (local when it does not answer), so the local
-translator is never held up by a summary. Changed live, no restart. Mixed into live.app.Live."""
+"""The Translator knob (AI / Local, docs/live_voice_plan.md "AI translation") and the Summaries knob.
+Translator: who translates the captions. Local = the profile's own models (NLLB, Gemma), nothing leaves
+the Mac. AI = Claude Haiku 5.5 through ai.Engine, with the local models as a hot spare (translate.
+HybridTranslator falls back per phrase). Summaries (`voice.summaries`): who writes Live Voice's catch-up
+summaries, on their own: off (the voice speeds up, then skips ahead), local (Gemma) or ai (Claude Haiku,
+local when it does not answer, so a local translator is never held up by a summary). The two used to be
+one knob with a middle position, AI Catchup (= Local captions + AI summaries; settings v2 migrates it).
+Changed live, no restart. Mixed into live.app.Live."""
 from __future__ import annotations
 
 import threading
@@ -33,14 +35,17 @@ class AIMixin:
         return bool(self.ai_cfg().get("enabled", False))
 
     def ai_mode(self) -> str:
-        """The knob: "ai", "catchup" (AI Catchup: local captions, AI summaries) or "local"."""
-        if self.ai_selected():
-            return "ai"
-        return "catchup" if self.ai_cfg().get("catchup", False) else "local"
+        """The Translator knob: "ai" or "local"."""
+        return "ai" if self.ai_selected() else "local"
+
+    def summaries_mode(self) -> str:
+        """The Summaries knob: "off", "local" or "ai"."""
+        m = (self.cfg.get("voice") or {}).get("summaries", "local")
+        return m if m in ("off", "local", "ai") else "local"
 
     def ai_summaries(self) -> bool:
-        """Live Voice's summaries go to the AI (AI or AI Catchup)."""
-        return self.ai_mode() != "local"
+        """Live Voice's summaries go to the AI (the Summaries knob on AI)."""
+        return self.summaries_mode() == "ai"
 
     def ai(self) -> ai.Engine:
         with self._ai_lock:
@@ -52,8 +57,8 @@ class AIMixin:
         """engine_down / engine_up / engine into the service log while a service runs, and the
         operator's list of what the app did by itself."""
         if rec.get("event") == "engine_down":
-            self._auto("AI is not answering: summaries by the local models" if self.ai_mode() == "catchup"
-                       else "AI is not answering: translating with the local models")
+            self._auto("AI is not answering: translating with the local models" if self.ai_selected()
+                       else "AI is not answering: summaries by the local models")
         elif rec.get("event") == "engine_up":
             self._auto("AI is answering again")
         if getattr(self, "running", False) and getattr(self, "log_path", None):
@@ -94,27 +99,40 @@ class AIMixin:
 
     # --- the knob --------------------------------------------------------------------------------
     def set_engine(self, name: str) -> tuple[int, dict]:
-        """"ai", "catchup" or "local", now. AI and AI Catchup need a key: without one the knob stays on
-        Local and says why."""
+        """"ai" or "local", now. AI needs a key: without one the knob stays on Local and says why.
+        "catchup" (an older Live Remote's AI Catchup) still works: Local captions and AI summaries."""
         if name not in ("ai", "catchup", "local"):
-            return 400, {"error": "bad_request", "detail": "engine must be ai, catchup or local"}
+            return 400, {"error": "bad_request", "detail": "engine must be ai or local"}
         if name != "local" and not self.ai().key_present():
             return 409, {"error": "no_key", "detail": "Add an Anthropic API key in Settings first."}
-        code, body = self.put_settings({"values": {"ai.enabled": name == "ai", "ai.catchup": name == "catchup"}},
-                                       by_hand=False)
+        values = {"ai.enabled": name == "ai", **({"voice.summaries": "ai"} if name == "catchup" else {})}
+        code, body = self.put_settings({"values": values}, by_hand=False)
+        if code != 200:
+            return code, body
+        return 200, self.state()
+
+    def set_summaries(self, name: str) -> tuple[int, dict]:
+        """The Summaries knob: "off", "local" or "ai", now. AI needs a key, like the Translator knob."""
+        if name not in ("off", "local", "ai"):
+            return 400, {"error": "bad_request", "detail": "summaries must be off, local or ai"}
+        if name == "ai" and not self.ai().key_present():
+            return 409, {"error": "no_key", "detail": "Add an Anthropic API key in Settings first."}
+        code, body = self.put_settings({"values": {"voice.summaries": name}}, by_hand=False)
         if code != 200:
             return code, body
         return 200, self.state()
 
     def _ai_settings_changed(self, changed: dict):
+        if "voice.summaries" in changed and getattr(self, "running", False):
+            self._log_event({"event": "summaries", "selected": self.summaries_mode()})
         if not any(k.startswith("ai.") for k in changed):
             return
         if self._ai_engine is not None:
             self._ai_engine.configure(self.ai_cfg())
         if "ai.enabled" in changed:
             self._ai_reset = True                       # a change of engine starts clean, like a profile switch
-        if ("ai.enabled" in changed or "ai.catchup" in changed) and getattr(self, "running", False):
-            self._log_event({"event": "engine", "selected": self.ai_mode()})
+            if getattr(self, "running", False):
+                self._log_event({"event": "engine", "selected": self.ai_mode()})
 
     def set_ai_key(self, key: str | None) -> tuple[int, dict]:
         """Store (or with None remove) the API key in the macOS Keychain. The key is never echoed."""
@@ -127,14 +145,16 @@ class AIMixin:
             if not ai.keychain_set(key):
                 return 507, {"error": "write_failed", "detail": "The key could not be saved in the Keychain."}
         self.ai().reload_key()
-        if not self.ai().key_present() and self.ai_summaries():
-            self.put_settings({"values": {"ai.enabled": False, "ai.catchup": False}}, by_hand=False)
+        if not self.ai().key_present() and (self.ai_selected() or self.ai_summaries()):
+            self.put_settings({"values": {"ai.enabled": False,
+                                          **({"voice.summaries": "local"} if self.ai_summaries() else {})}},
+                              by_hand=False)
         return 200, self.state()
 
     # --- what the operator sees ---------------------------------------------------------------------
     def _ai_state(self) -> dict:
         mode = self.ai_mode()
-        sel = mode != "local"
+        sel = mode != "local" or self.ai_summaries()    # the AI is in use for the captions or the summaries
         eng = self.ai()
         has = eng.key_present(wait=False)               # only whether a key exists: no client, no host allowed,
                                                         # and never waiting for the Keychain in the state feed
@@ -145,8 +165,16 @@ class AIMixin:
         elif not has:
             state = "no_key"
         else:
-            state = ("ai" if mode == "ai" else "catchup") if eng.up else "fallback"
+            state = "ai" if eng.up else "fallback"
+        summ = self.summaries_mode()
+        # the Summaries knob: who writes them now (ai falls back to local while the AI is down or has no key)
+        summ_state = summ if summ != "ai" else ("local" if state in ("no_key", "fallback") else "ai")
+        if mode == "local" and state == "ai":           # the AI only writes summaries: the Translator knob is Local
+            state = "local"
+        elif mode == "local" and state in ("fallback", "no_key"):
+            state = "local"
         return {"ai": {"selected": mode, "state": state, "available": has,
+                       "summaries": {"selected": summ, "state": summ_state},
                        "key_source": eng.key_source(), "model": eng.model,
                        "reason": eng.down_reason if state == "fallback" else None,
                        "down_s": round(time.time() - eng.down_since, 1) if state == "fallback" and eng.down_since else None,
@@ -175,6 +203,8 @@ class AIMixin:
 
     # --- the voice's summaries follow the same rule (voicelink.py) ---------------------------------------
     def _voice_summary(self, texts: list[str], lang: str, deadline: float) -> dict:
+        if self.summaries_mode() == "off":              # the voice does not ask then; a late request is refused
+            return {"ok": False, "reason": "off", "text": "", "gemma_s": 0.0, "engine": None}
         if self.ai_summaries() and self.ai().usable():
             why = summarize.refuse(texts, False)
             if why:
@@ -190,6 +220,8 @@ class AIMixin:
         return self._voice_summary_local(texts, lang, deadline)
 
     def _voice_can_summarize(self) -> bool:
+        if self.summaries_mode() == "off":
+            return False
         if self.ai_summaries() and self._ai_engine is not None and self._ai_engine.usable():
             return True
         return super()._voice_can_summarize()

@@ -15,7 +15,7 @@ export function knob(el, { id, label, keys, positions, face, onPick }) {
   let cur = null;
   k.onclick = () => {
     const i = positions.findIndex(p => p.value === cur);
-    onPick(positions[(i + 1) % positions.length].value);
+    onPick(positions[(i + 1) % positions.length].value, true);   // true: the knob itself was clicked (it steps on)
   };
   return function set(value) {
     if (value === cur) return;

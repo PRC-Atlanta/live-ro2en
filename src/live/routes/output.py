@@ -128,6 +128,11 @@ def router(live) -> APIRouter:
         code, out = await run(live.set_engine, (await body(request)).get("engine"))
         return out if code == 200 else JSONResponse(out, status_code=code)
 
+    @r.post("/api/summaries")
+    async def summaries(request: Request):
+        code, out = await run(live.set_summaries, (await body(request)).get("summaries"))
+        return out if code == 200 else JSONResponse(out, status_code=code)
+
     @r.post("/api/ai/key")
     async def ai_key(request: Request):
         b = await body(request)

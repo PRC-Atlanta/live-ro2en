@@ -41,6 +41,7 @@ def make(tmp_path, monkeypatch):
         cfg["voice"] = {**cfg["voice"], "enabled": enabled, **voice}
         live = Live(cfg, types.SimpleNamespace(file=None))
         live.log_path = tmp_path / "log.jsonl"
+        live._models_missing = lambda: []  # the problem must not depend on this machine's model cache
         live.tr = types.SimpleNamespace(translate=lambda t, *a, **k: "Tradus: " + t)
         live.pp = PP()
         live.voice_model_ready = lambda: model

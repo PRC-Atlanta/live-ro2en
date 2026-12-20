@@ -72,13 +72,13 @@ export function voicePill(s) {
   return ["", v.state === "speaking" ? S.pills.voice.speaking(n) : S.pills.voice.ready(n)];
 }
 
-// The engine that is translating now. Amber when AI (or AI Catchup) is chosen but the local models are answering.
+// The engine that is translating now. Amber when AI is chosen but the local models are answering.
 export function enginePill(s) {
   const a = s.ai;
   if (!a) return null;
   if (a.state === "fallback") return ["warn", a.down_s != null ? S.pills.engine.fallbackFor(a.down_s) : S.pills.engine.fallback];
   if (a.state === "no_key") return ["warn", S.pills.engine.no_key];
-  return ["", a.state === "ai" ? S.pills.engine.ai : a.state === "catchup" ? S.pills.engine.catchup : S.pills.engine.local];
+  return ["", a.state === "ai" ? S.pills.engine.ai : a.summaries?.selected === "ai" ? S.pills.engine.catchup : S.pills.engine.local];
 }
 
 // -> null or {code, severity, msg, action:{id,label}}

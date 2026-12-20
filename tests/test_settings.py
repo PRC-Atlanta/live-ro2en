@@ -189,6 +189,37 @@ def test_settings_migrations_and_bad_files(home):
     assert cfg["live"]["hold_s"] == 1.2 and "live.hold_s" in notes[0]
 
 
+def test_v2_moves_ai_catchup_to_the_summaries_knob_and_drops_the_english_switch(home):
+    """2026-12-20: AI Catchup (Local captions, AI summaries) is now Translator Local + Summaries AI; AI kept
+    AI summaries too. voice.en.enabled is gone: both directions are always voiced."""
+    home.mkdir()
+    f = home / "settings.yaml"
+    f.write_text("schema_version: 1\nai: {enabled: false, catchup: true}\nvoice: {en: {enabled: false}}\n")
+    cfg, _, notes = S.load_config(None, None, ROOT)
+    assert cfg["ai"]["enabled"] is False and "catchup" not in cfg["ai"] and cfg["voice"]["summaries"] == "ai"
+    assert "en" not in cfg["voice"] and notes == []
+    f.write_text("schema_version: 1\nai: {enabled: true}\n")
+    cfg, _, _ = S.load_config(None, None, ROOT)
+    assert cfg["ai"]["enabled"] is True and cfg["voice"]["summaries"] == "ai"
+    f.write_text("schema_version: 1\nai: {enabled: false, catchup: false}\n")
+    cfg, _, _ = S.load_config(None, None, ROOT)
+    assert cfg["voice"]["summaries"] == "local"                 # the default
+    f.write_text("schema_version: 1\nai: {catchup: true}\nvoice: {summaries: 'off'}\n")
+    cfg, _, _ = S.load_config(None, None, ROOT)
+    assert cfg["voice"]["summaries"] == "off"                   # a choice already made is kept
+
+
+def test_a_saved_file_keeps_ai_summaries_for_an_older_app():
+    """An older app (schema 1) reads ai.catchup; v2 drops it again on load."""
+    text = S.dump_user({"voice": {"summaries": "ai"}})
+    d = yaml.safe_load(text)
+    assert d["ai"] == {"catchup": True} and d["voice"]["summaries"] == "ai"
+    user, notes = S.clean(S.migrate(d)[0], {})
+    assert "catchup" not in user.get("ai", {}) and user["voice"]["summaries"] == "ai" and notes == []
+    assert "ai" not in yaml.safe_load(S.dump_user({"ai": {"enabled": True}, "voice": {"summaries": "ai"}}))["ai"] or \
+        yaml.safe_load(S.dump_user({"ai": {"enabled": True}, "voice": {"summaries": "ai"}}))["ai"] == {"enabled": True}
+
+
 def test_settings_flag_points_at_another_file(home, tmp_path):
     other = tmp_path / "elsewhere.yaml"
     other.write_text("schema_version: 1\npropresenter: {port: 51000}\n")

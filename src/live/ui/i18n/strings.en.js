@@ -4,7 +4,7 @@
 
 export const S = {
   app: { mark: ["LIVE", "TRANSLATE"], brand: "RO ⇄ EN", offline: "Offline · on this Mac", online: "AI translation · online",
-         onlineCatchup: "AI catch-up summaries · online" },
+         onlineCatchup: "AI summaries · online" },
 
   toolbar: {
     rehearsal: "Rehearsal", rehearsalHint: "Run a rehearsal with a recorded sermon",
@@ -58,23 +58,47 @@ export const S = {
     long: { fast: "Quickest", quality: "Best quality" },
     label: "Quality", keys: "Q",
   },
-  // the AI / Local knob: which engine translates (and writes Live Voice's summaries); AI Catchup: the
-  // local models translate, only Live Voice's catch-up summaries go to the AI
+  // the Translator knob: who translates the captions (Live Voice's summaries have their own knob)
   engine: {
-    knob: { local: "Local", catchup: "AI Catchup", ai: "AI" },
-    face: { local: "Local", catchup: "Catchup", ai: "AI" },
-    long: { local: "Local models", catchup: "AI Catchup (local captions, AI summaries)", ai: "AI (Claude Haiku)" },
+    knob: { local: "Local", ai: "AI" },
+    face: { local: "Local", ai: "AI" },
+    long: { local: "Local models", ai: "AI (Claude Haiku)" },
     label: "Translator", keys: "A",
-    title: "Local: this Mac's own models, nothing leaves it. AI Catchup: local models translate; only Live Voice's catch-up summaries go to Claude Haiku. AI: Claude Haiku translates over the internet; the local models take over by themselves when it does not answer.",
+    title: "Local: this Mac's own models translate, nothing leaves it. AI: Claude Haiku translates over the internet; the local models take over by themselves when it does not answer.",
     noKey: "AI needs an Anthropic API key. Add one in Settings → AI.",
+  },
+  // the Summaries knob: what Live Voice does when it falls more than 10 s behind the speaker
+  summaries: {
+    knob: { off: "Off", local: "Local", ai: "AI" },
+    face: { off: "Off", local: "Local", ai: "AI" },
+    long: { off: "off", local: "by this Mac", ai: "by AI (Claude Haiku)" },
+    label: "Summaries", keys: "S",
+    title: "What Live Voice does when it falls more than 10 s behind. Off: it speeds up, then skips ahead. Local: this Mac writes a short summary of what it missed. AI: Claude Haiku writes it (this Mac does when the AI does not answer). Never over Scripture.",
+    voiceOff: "Summaries are for Live Voice: turn Live Voice on first.",
+    fallback: "AI is not answering: this Mac writes the summaries",
+    set: m => `Summaries ${m}`,
+  },
+  // the Music knob: live.song_detect
+  music: {
+    knob: { off: "Off", on: "Auto" },
+    face: { off: "Off", on: "Auto" },
+    label: "Music", keys: "M",
+    title: "Auto: when singing is heard, captions pause by themselves (the same as Song) and come back when the talking starts again. Off: only the Song key pauses them.",
+    on: "Music detection on: songs pause the captions by themselves", off: "Music detection off",
   },
   // the Live Voice knob: the voice on phones, on or off (the same switch as Settings → Live Voice)
   voice: {
     knob: { off: "Off", on: "On" },
     face: { off: "Off", on: "On" },
     label: "Live Voice", keys: "L",
-    title: "Live Voice: the spoken translation on listeners' phones. The same switch as Settings → Live Voice.",
+    title: "Live Voice: the spoken translation on listeners' phones, in English when Romanian is spoken and in Romanian when English is. The same switch as Settings → Live Voice.",
     on: "Live Voice on", off: "Live Voice off",
+    // the (i) next to the knob: the address listeners open
+    info: "Listener address", infoHead: "Listen on your phone",
+    step1: "1. Join the church Wi-Fi", step2: "2. Scan the code or open",
+    noUrl: "Turn Live Voice on to get the address.", noLan: "This Mac is not on a network: phones cannot reach it.",
+    listening: (n, ro, en) => `${n} listening · RO ${ro} · EN ${en}`,
+    copy: "Copy", copied: "Address copied",
   },
   lang: { ro: "Romanian", en: "English" },
 
@@ -132,7 +156,7 @@ export const S = {
       listeners: (ro, en, both) => (both ? `${ro} RO · ${en} EN` : `${ro} listening`),
     },
     engine: {
-      local: "Local models", ai: "AI translating", catchup: "Local · AI catch-up", fallback: "AI not answering: Local", no_key: "AI has no key: Local",
+      local: "Local models", ai: "AI translating", catchup: "Local · AI summaries", fallback: "AI not answering: Local", no_key: "AI has no key: Local",
       fallbackFor: s => `AI not answering (${Math.round(s)} s): Local`,
     },
   },
@@ -236,6 +260,8 @@ export const S = {
     ["Q", "Quality: Quickest or Best"],
     ["A", "Translator: AI or Local"],
     ["L", "Live Voice: on or off"],
+    ["S", "Live Voice summaries: Off / Local / AI"],
+    ["M", "Music: pause captions during songs (Off / Auto)"],
     ["Backspace", "Remove the last caption"],
     ["E", "Fix the last caption"],
     ["T", "Today's names & words"],

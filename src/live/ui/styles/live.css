@@ -142,7 +142,8 @@ main:has(> .unit) { padding: 12px 16px; }
 .banner[data-severity="info"] .bbtn { border-color: var(--cyan); }
 
 /* control deck */
-/* Hide over Input gain and Quality over Speaker · the dial · Translator and Live Voice. Every small
+/* Hide over Input gain and Quality over Speaker · the dial · Music over Translator and Summaries over
+   Live Voice. Every small
    knob (and the Hide button) is the same 64 px round (--knob), in a 124 x 92 box (.knobwrap) */
 .deck { --knob: 64px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: end; gap: 12px;
         margin-top: 12px; }
@@ -157,6 +158,47 @@ main:has(> .unit) { padding: 12px 16px; }
 [data-k-engine][data-state="fallback"] .knob .val, [data-k-engine][data-state="no_key"] .knob .val { color: var(--amber); }
 [data-k-engine][data-state="ai"] .knob { border-color: var(--lime); box-shadow: 0 0 14px rgba(163,230,53,.4), inset 0 0 12px rgba(0,0,0,.6); }
 [data-k-engine].nokey .pos[data-v="ai"] { opacity: .45; }
+/* the Summaries knob: lime on AI, amber when AI is chosen but this Mac writes them (no answer, no key);
+   dim while Live Voice is off (it only matters with the voice on) */
+[data-k-summ][data-state="ai"] .knob { border-color: var(--lime); box-shadow: 0 0 14px rgba(163,230,53,.4), inset 0 0 12px rgba(0,0,0,.6); }
+[data-k-summ][data-state="fallback"] .knob {
+  border-color: var(--amber); box-shadow: 0 0 14px rgba(245,184,61,.45), inset 0 0 12px rgba(0,0,0,.6); }
+[data-k-summ][data-state="fallback"] .knob .val { color: var(--amber); }
+[data-k-summ][data-state="off"] .knob .val, [data-k-summ][data-state="idle"] .knob .val { color: var(--mute); }
+[data-k-summ][data-state="idle"] .knobwrap { opacity: .5; }
+[data-k-summ].nokey .pos[data-v="ai"] { opacity: .45; }
+/* the Music knob: lime while the detector has Song on */
+[data-k-music][data-state="song"] .knob { border-color: var(--lime); box-shadow: 0 0 14px rgba(163,230,53,.4), inset 0 0 12px rgba(0,0,0,.6); }
+[data-k-music][data-state="off"] .knob .val { color: var(--mute); }
+/* the outer columns sit out at the edges; columns 2 and 3 keep their places next to the dial (a shift,
+   not a re-layout, so nothing else moves) */
+.ctlrow.left > .ctlstack:first-child { position: relative; left: -54px; }
+.ctlrow.right > .ctlstack:last-child { position: relative; left: 54px; }
+@media (max-width: 1040px) {                     /* a narrower window: less room at the edges */
+  .ctlrow.left > .ctlstack:first-child { left: -24px; } .ctlrow.right > .ctlstack:last-child { left: 24px; } }
+@media (max-width: 960px) {
+  .ctlrow.left > .ctlstack:first-child, .ctlrow.right > .ctlstack:last-child { left: 0; } }
+/* the (i) next to Live Voice and its card: the address listeners open */
+[data-k-voice] { position: relative; }
+.vinfo { appearance: none; width: 16px; height: 16px; margin-left: 3px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--cyan-hi); background: transparent; color: var(--cyan-hi);
+  font: italic 700 10px/14px Georgia, serif; cursor: pointer; vertical-align: 1px; letter-spacing: 0; }
+.vinfo:hover, .vinfo[aria-expanded="true"] { background: var(--cyan-hi); color: #04161c; }
+.vinfo:focus-visible { outline: 2px solid var(--cyan-hi); outline-offset: 2px; }
+.vpop { position: absolute; bottom: calc(100% + 10px); right: -6px; z-index: 20; display: flex; gap: 14px; align-items: center;
+  width: 360px; padding: 14px; border-radius: 10px; background: #061e26; border: 1px solid #1f5866;
+  box-shadow: 0 10px 30px rgba(0,0,0,.55); text-align: left; text-transform: none; letter-spacing: 0; }
+.vpop[hidden] { display: none; }
+.vqr { flex: none; width: 104px; height: 104px; border-radius: 6px; background: #fff; padding: 6px; box-sizing: content-box; }
+.vqr:empty { display: none; }
+.vqr[hidden] { display: none; }
+.vqr img { display: block; width: 104px; height: 104px; image-rendering: pixelated; }
+.vh { font-weight: 700; font-size: 14px; color: var(--ink); margin-bottom: 6px; }
+.vstep { font-size: 12px; color: var(--mute); line-height: 1.5; }
+.vurl { margin: 6px 0; font: 600 14px ui-monospace, Menlo, monospace; color: var(--cyan-hi); user-select: all; word-break: break-all; }
+.vurl.none { font: 400 12px inherit; color: var(--amber); user-select: auto; }
+.vmeta { font-size: 11px; color: var(--mute); }
+
 /* the Live Voice knob: lime while it is speaking or ready, amber while it starts or runs behind,
    red when it stopped or the voice is not downloaded */
 [data-k-voice][data-state="ready"] .knob, [data-k-voice][data-state="speaking"] .knob {
@@ -342,7 +384,7 @@ kbd { font: 600 12px var(--num); color: var(--cyan-hi); background: #050b0e; bor
 .remote .tbar { display: none; }
 /* ... without the Live Voice knob (Live Remote may not change that setting; its place stays, so
    nothing moves) and without banner/strip buttons that open another screen (live.js hides them) */
-.remote [data-k-voice] { visibility: hidden; }
+.remote [data-k-voice], .remote [data-k-summ], .remote [data-k-music] { visibility: hidden; }
 .bbtn[hidden], .ppstrip button[hidden] { display: none; }
 
 @media (max-width: 560px) { .hgrid { grid-template-columns: 1fr; } }
@@ -357,6 +399,7 @@ kbd { font: 600 12px var(--num); color: var(--cyan-hi); background: #050b0e; bor
   .deck .ctl.center { grid-column: 1 / -1; order: -1; }
   .deck { margin-top: 12px; }
   .ctlrow { flex-wrap: wrap; gap: 6px 4px; }
+  .ctlrow.left > .ctlstack:first-child, .ctlrow.right > .ctlstack:last-child { left: 0; }
   .arc-lbl { left: auto; right: -30px; top: -14px; }
   .ledrow { padding: 6px 8px; } .pills { gap: 4px 14px; }
   .mark { font-size: 17px; white-space: nowrap; } .mark span { height: 17px; }

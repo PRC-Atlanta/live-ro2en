@@ -306,10 +306,121 @@ def test_a_language_switch_closes_the_open_sentence_in_both_directions(tmp_path)
     assert len(en) == 1 and en[0]["why"] == "flush" and en[0]["chunks"] == [2]
 
 
-def test_the_english_stream_can_be_turned_off(tmp_path):
+def test_both_directions_are_always_voiced_even_with_an_old_english_off_setting(tmp_path):
+    """2026-12-20: Live Voice always speaks whichever translation is made (voice.en.enabled is gone)."""
     live = _live(tmp_path, en={"enabled": False})
     t = time.time() - 30
     _say(live, 1, t, t + 3, "Acum vorbesc în limba română cu voi toți", lang="ro")
+    live._speech_stop()
+    (s,) = _events(live, "sentence")
+    assert s["lang"] == "en" and s["chunks"] == [1]
+    assert live._voice_cfg_msg()["en"] == {"enabled": True} and live.state()["voice"]["en"] is True
+
+
+# --- the switch buffer: a change of language waits to be sure -------------------------------------------------
+def test_a_short_aside_in_the_other_language_is_spoken_in_place_and_does_not_cut_the_sentence(tmp_path):
+    live = _live(tmp_path)
+    t = time.time() - 60
+    live._level_hist.extend(_hist(t + 3, [1] * 10))                         # no pause: the sentence stays open
+    _say(live, 1, t, t + 3, "This is the first part of what I say")
+    _say(live, 2, t + 3.2, t + 4, "Amin", lang="ro")                          # 2 words: kept aside
+    assert _events(live, "sentence") == [] and len(live._speech_aside) == 1
+    live._level_hist.extend(_hist(t + 7, [1] * 10))
+    _say(live, 3, t + 4.2, t + 7, "and here is the rest of it")               # back: it was an aside
+    (aside,) = _events(live, "sentence")
+    assert aside["lang"] == "en" and aside["chunks"] == [2] and aside["text"].startswith("Tradus: Am")
+    assert [r["lang"] for r in _events(live, "voice_aside")] == []           # logged only while running
+    live._speech_stop()
+    whole = [x for x in _events(live, "sentence") if x["lang"] == "ro"]
+    assert len(whole) == 1 and whole[0]["chunks"] == [1, 3]                  # one sentence, not cut in two
+
+
+def test_two_phrases_in_a_row_in_the_other_language_switch_the_voice(tmp_path):
+    live = _live(tmp_path)
+    t = time.time() - 60
+    live._level_hist.extend(_hist(t + 3, [1] * 10))
+    _say(live, 1, t, t + 3, "This is the first part of what I say")
+    _say(live, 2, t + 3.2, t + 5, "Bine", lang="ro")
+    assert _events(live, "sentence") == []                                   # one short phrase: not sure yet
+    live._level_hist.extend(_hist(t + 8, [1] * 10))
+    _say(live, 3, t + 5.2, t + 8, "Mulțumesc", lang="ro")                    # the second: the switch is sure
+    (s,) = _events(live, "sentence")
+    assert s["lang"] == "ro" and s["why"] == "flush" and s["chunks"] == [1]   # the old sentence closes
+    assert live._speech_cur == "en" and live._speech_aside == []
+    live._speech_stop()
+    en = [x for x in _events(live, "sentence") if x["lang"] == "en"]
+    assert len(en) == 1 and en[0]["chunks"] == [2, 3]                         # the new one starts with both
+
+
+def test_one_long_phrase_in_the_other_language_switches_at_once(tmp_path):
+    live = _live(tmp_path, switch_words=8)
+    t = time.time() - 60
+    live._level_hist.extend(_hist(t + 3, [1] * 10))
+    _say(live, 1, t, t + 3, "This is the first part of what I say")
+    _say(live, 2, t + 5, t + 8, "Acum vorbesc în limba română cu voi toți", lang="ro")   # 9 words
+    (s,) = _events(live, "sentence")
+    assert s["lang"] == "ro" and s["chunks"] == [1] and live._speech_cur == "en"
+
+
+def test_an_aside_with_nothing_after_it_is_released_as_a_switch(tmp_path):
+    live = _live(tmp_path, flush_s=0.2)
+    t = time.time() - 60
+    live._level_hist.extend(_hist(t + 3, [1] * 10))
+    _say(live, 1, t, t + 3, "This is the first part of what I say")
+    _say(live, 2, t + 3.2, t + 4, "Amin", lang="ro")
+    _wait_for(lambda: len(_events(live, "sentence")) >= 2)
+    by = {x["lang"]: x["chunks"] for x in _events(live, "sentence")}
+    assert by == {"ro": [1], "en": [2]} and live._speech_aside == []
+
+
+def test_remove_last_and_fix_last_reach_a_phrase_kept_aside(tmp_path):
+    live = _live(tmp_path)
+    t = time.time() - 60
+    live._level_hist.extend(_hist(t + 3, [1] * 10))
+    _say(live, 1, t, t + 3, "This is the first part of what I say")
+    _say(live, 2, t + 3.2, t + 4, "Amin", lang="ro")
+    live._speech_correct("Amen indeed")
+    assert live._speech_aside[-1]["text"] == "Amen indeed"
+    live._speech_retract()
+    assert live._speech_aside == []
+    live._speech_stop()
+    assert [x["chunks"] for x in _events(live, "sentence")] == [[1]]
+
+
+def test_fix_last_that_empties_or_lengthens_an_aside(tmp_path):
+    live = _live(tmp_path)
+    t = time.time() - 60
+    live._level_hist.extend(_hist(t + 3, [1] * 10))
+    _say(live, 1, t, t + 3, "This is the first part of what I say")
+    _say(live, 2, t + 3.2, t + 4, "Amin", lang="ro")
+    live._speech_correct("   ")                                             # emptied: nothing to say
+    assert live._speech_aside == []
+    _say(live, 3, t + 4.2, t + 5, "Bine", lang="ro")
+    live._speech_correct("Well now I will speak to you in English for a while")   # 11 words: a switch
+    assert live._speech_aside == [] and live._speech_cur == "en"
+    assert [x["chunks"] for x in _events(live, "sentence")] == [[1]]
+
+
+def test_a_late_verse_takes_back_a_caption_still_kept_aside(tmp_path):
+    live = _live(tmp_path)
+    t = time.time() - 60
+    live._level_hist.extend(_hist(t + 3, [1] * 10))
+    _say(live, 1, t, t + 3, "This is the first part of what I say")
+    _chunk_in(live, {"id": 2, "t_start": t + 3.2, "t_end": t + 4}, "en", "Amen", "Amin")
+    assert [c["id"] for c in live._speech_aside] == [2]
+    _chunk_in(live, {"id": 3, "t_start": t + 3.2, "t_end": t + 4}, "en", "In the beginning", "La început",
+              verse=[{"ref": "Genesis 1:1"}], redo=True)
+    assert [c["id"] for c in live._speech_aside] == [3]                     # the replaced one went
+
+
+def test_hide_drops_the_phrases_kept_aside(tmp_path):
+    live = _live(tmp_path)
+    t = time.time() - 60
+    live._level_hist.extend(_hist(t + 3, [1] * 10))
+    _say(live, 1, t, t + 3, "This is the first part of what I say")
+    _say(live, 2, t + 3.2, t + 4, "Amin", lang="ro")
+    live._speech_discard("hide")
+    assert live._speech_aside == []
     live._speech_stop()
     assert _events(live, "sentence") == []
 
@@ -468,26 +579,15 @@ def test_remove_last_twice_takes_two_chunks(tmp_path):
     assert live.sent[-1] == {"type": "replace", "sid": 1, "lang": "ro", "text": "Prima propoziție."}
 
 
-def test_remove_last_on_an_unvoiced_caption_leaves_the_voiced_ones(tmp_path):
-    live = _live(tmp_path, en={"enabled": False})
+def test_remove_last_after_a_language_switch_takes_the_chunks_in_order(tmp_path):
+    live = _live(tmp_path)
     t = time.time() - 60
     live._level_hist.extend(_hist(t + 3, [1, 0, 0, 0, 0, 0, 0, 0]))
     _say(live, 1, t, t + 3, "Good morning everyone and welcome here.")
-    _say(live, 2, t + 5, t + 8, "Acum vorbesc în limba română cu voi toți", lang="ro")   # not voiced
+    _say(live, 2, t + 5, t + 8, "Acum vorbesc în limba română cu voi toți", lang="ro")   # switches (9 words)
     n = len(live.sent)
-    assert live.retract() and len(live.sent) == n                           # the English caption went: no message
+    assert live.retract() and len(live.sent) == n                           # still open: no message
     assert live.retract() and live.sent[-1] == {"type": "retract", "sid": 1, "lang": "ro"}
-
-
-def test_a_language_switch_closes_the_sentence_also_when_the_english_stream_is_off(tmp_path):
-    live = _live(tmp_path, en={"enabled": False})
-    t = time.time() - 60
-    live._level_hist.extend(_hist(t + 3, [1] * 10))
-    _say(live, 1, t, t + 3, "This is the first part of what I say")
-    live._level_hist.extend(_hist(t + 8, [1] * 10))
-    _say(live, 2, t + 5, t + 8, "Acum vorbesc în limba română cu voi toți", lang="ro")
-    (s,) = _events(live, "sentence")
-    assert s["lang"] == "ro" and s["why"] == "flush" and s["ready"] >= s["shown_last"]
 
 
 def test_a_new_service_starts_with_nothing_left_over(tmp_path):

@@ -1,8 +1,9 @@
 // Live screen (docs/APP_PLAN.md §1.3 "Live", controls §1.4), matching docs/ui_mockup/live.html:
 // sound meter, Heard / On screen / Both text display, health pills, problem banner, and the
 // control deck: Hide captions above Input gain and Quality above Speaker on the left, the big
-// Start/Stop dial with its Delay arc, then the Translator and Live Voice knobs. Every small knob is
-// the same size.
+// Start/Stop dial with its Delay arc, then Music above Translator and Summaries above Live Voice on the
+// right (the outer columns sit out at the edges). Every small knob is the same size. The (i) next to
+// Live Voice shows the address listeners open.
 import { S } from "../i18n/strings.en.js";
 import { frame } from "../components/frame.js";
 import { mountMeter } from "../components/meter.js";
@@ -97,8 +98,14 @@ const DECK = `
       <div class="sub" id="lt-bighint" data-bighint></div>
     </div>
     <div class="ctlrow right">
-      <div class="ctl" data-k-engine title="${S.engine.title}"></div>
-      <div class="ctl" data-k-voice title="${S.voice.title}"></div>
+      <div class="ctlstack">
+        <div class="ctl" data-k-music title="${S.music.title}"></div>
+        <div class="ctl" data-k-engine title="${S.engine.title}"></div>
+      </div>
+      <div class="ctlstack">
+        <div class="ctl" data-k-summ title="${S.summaries.title}"></div>
+        <div class="ctl" data-k-voice title="${S.voice.title}"></div>
+      </div>
     </div>
   </div>
   <div class="sr" data-announce aria-live="polite"></div>`;
@@ -161,15 +168,41 @@ export function render(el, store) {
     ],
     onPick: p => { if (p !== s.profile) run("quality"); },
   });
-  // AI / AI Catchup / Local: which engine translates and summarizes. Without a key the knob stays on Local and says why.
+  // AI / Local: who translates the captions. Without a key the knob stays on Local and says why.
   const setEngine = knob(q("[data-k-engine]"), {
     id: "engine", label: S.engine.label, keys: S.engine.keys, face: S.engine.face,
     positions: [
-      { value: "local", label: S.engine.knob.local, at: "left:-14px;top:66px", angle: 50 },
-      { value: "catchup", label: S.engine.knob.catchup, at: "left:50%;top:-12px;transform:translateX(-50%)", angle: 180 },
-      { value: "ai", label: S.engine.knob.ai, at: "right:-14px;top:66px", angle: -50 },
+      { value: "local", label: S.engine.knob.local, at: "left:-4px;top:66px", angle: 50 },
+      { value: "ai", label: S.engine.knob.ai, at: "right:-4px;top:66px", angle: -50 },
     ],
-    onPick: e => { if (e !== (s.ai?.selected || "local")) run({ ai: "engine_ai", catchup: "engine_catchup", local: "engine_local" }[e]); },
+    onPick: e => { if (e !== (s.ai?.selected || "local")) run({ ai: "engine_ai", local: "engine_local" }[e]); },
+  });
+  // Music: Song on and off by itself when singing is heard (live.song_detect)
+  const musicOn = () => !!s.song_detect;
+  const setMusic = knob(q("[data-k-music]"), {
+    id: "music", label: S.music.label, keys: S.music.keys, face: S.music.face,
+    positions: [
+      { value: "off", label: S.music.knob.off, at: "left:-4px;top:66px", angle: 50 },
+      { value: "on", label: S.music.knob.on, at: "right:-8px;top:66px", angle: -50 },
+    ],
+    onPick: v => { if ((v === "on") !== (musicWant ?? musicOn())) run("music"); },
+  });
+  let musicWant = null;
+  // Summaries: what Live Voice does when it falls behind (voice.summaries). AI needs a key, like the Translator.
+  const summSel = () => s.ai?.summaries?.selected || "local";
+  const setSumm = knob(q("[data-k-summ]"), {
+    id: "summ", label: S.summaries.label, keys: S.summaries.keys, face: S.summaries.face,
+    positions: [
+      { value: "off", label: S.summaries.knob.off, at: "left:-4px;top:66px", angle: 50 },
+      { value: "local", label: S.summaries.knob.local, at: "left:50%;top:-12px;transform:translateX(-50%)", angle: 180 },
+      { value: "ai", label: S.summaries.knob.ai, at: "right:-4px;top:66px", angle: -50 },
+    ],
+    onPick: (v, stepped) => {
+      if (v === summSel()) return;
+      // a click on the knob itself steps on; with no key it steps past AI to Off, as the S key does
+      if (v === "ai" && stepped && s.ai && !s.ai.available) v = "off";
+      run("summaries_" + v);
+    },
   });
   // Live Voice on / off: the same setting as the switch in Settings → Live Voice
   const voiceOn = () => !!(s.voice && s.voice.enabled);
@@ -183,6 +216,49 @@ export function render(el, store) {
   });
   let voiceWant = null;                                  // what we asked for, until the state agrees
 
+  // the (i) next to Live Voice: the address listeners open, its QR code (drawn by the Mac app) and who listens
+  // (added after knob() has filled the slot: it replaces whatever was in it)
+  const vk0 = q("[data-k-voice]");
+  vk0.querySelector(".label").insertAdjacentHTML("beforeend",
+    ` <button class="vinfo" type="button" data-vinfo aria-label="${S.voice.info}" aria-expanded="false" aria-controls="lt-vpop">i</button>`);
+  vk0.insertAdjacentHTML("beforeend", `<div class="vpop" id="lt-vpop" data-vpop role="region" aria-live="polite" aria-label="${S.voice.infoHead}" hidden>
+      <div class="vqr" data-vqr aria-hidden="true"></div>
+      <div class="vtxt"><div class="vh">${S.voice.infoHead}</div>
+        <div class="vstep">${S.voice.step1}</div><div class="vstep">${S.voice.step2}</div>
+        <div class="vurl" data-vurl></div><div class="vmeta" data-vmeta></div></div>
+    </div>`);
+  const vpop = q("[data-vpop]");
+  const vinfo = q("[data-vinfo]");
+  const showPop = open => { vpop.hidden = !open; vinfo.setAttribute("aria-expanded", String(open)); };
+  vinfo.addEventListener("click", e => { e.stopPropagation(); showPop(vpop.hidden); });
+  const closePop = e => { if (!vpop.hidden && !vpop.contains(e.target) && e.target !== vinfo) showPop(false); };
+  const escPop = e => {
+    if (e.key !== "Escape" || vpop.hidden) return;
+    if (e.target.closest?.("dialog")) { showPop(false); return; }   // a dialog on top takes its own Esc
+    e.stopImmediatePropagation(); showPop(false); vinfo.focus();
+  };
+  addEventListener("click", closePop);
+  addEventListener("keydown", escPop, true);           // Esc closes the card first (Esc is also Clear)
+  unbind.push(() => { removeEventListener("click", closePop); removeEventListener("keydown", escPop, true); });
+  let qrFor = null;
+  function paintPop(v) {
+    q("[data-vurl]").textContent = v.url || (v.enabled ? S.voice.noLan : S.voice.noUrl);
+    q("[data-vurl]").classList.toggle("none", !v.url);
+    const ro = v.listeners?.ro ?? 0, en = v.listeners?.en ?? 0;
+    q("[data-vmeta]").textContent = v.enabled ? S.voice.listening(ro + en, ro, en) : "";
+    const box = q("[data-vqr]");
+    box.hidden = !v.url;
+    if (v.url === qrFor) return;
+    qrFor = v.url || null;
+    box.replaceChildren();
+    const bridge = window.webkit?.messageHandlers?.qrCode;   // the Mac app draws the code (CoreImage), as in Settings
+    if (v.url && bridge) bridge.postMessage({ text: v.url }).then(src => {
+      if (typeof src === "string" && src.startsWith("data:image/png") && qrFor === v.url) {
+        const img = new Image(104, 104); img.src = src; img.alt = ""; box.replaceChildren(img);
+      } else if (qrFor === v.url) qrFor = null;                      // ask again at the next paint
+    }, () => { if (qrFor === v.url) qrFor = null; });
+  }
+
   // ---- actions ----------------------------------------------------------------------------
   const say = t => { q("[data-announce]").textContent = t; };
   const DONE = {
@@ -192,6 +268,7 @@ export function render(el, store) {
     start: () => S.toast.started, stop: () => S.toast.stopped,
     mode: b => S.toast.mode(S.mode.long[b.mode]), profile: b => S.toast.quality(S.quality.long[b.profile] || b.profile),
     engine: b => S.toast.engine(S.engine.long[b.engine] || b.engine),
+    summaries: b => S.summaries.set(S.summaries.long[b.summaries] || b.summaries),
     terms: b => S.toast.termsSaved(b.lines.length),
   };
   async function post(call) {
@@ -207,9 +284,23 @@ export function render(el, store) {
   }
   async function run(intent) {
     // no key on this Mac: the Translator knob is disabled, and says why (nothing is sent)
-    if ((intent === "engine_ai" || intent === "engine_catchup" || (intent === "engine" && (s.ai?.selected || "local") === "local"))
+    if ((intent === "engine_ai" || (intent === "engine" && (s.ai?.selected || "local") === "local"))
         && s.ai && !s.ai.available) {
       toast(S.engine.noKey, "info", 4000); say(S.engine.noKey); return;
+    }
+    if ((intent === "summaries" || String(intent).startsWith("summaries_") || intent === "music") && REMOTE) return;
+    if (intent === "summaries" && summSel() === "local" && s.ai && !s.ai.available) intent = "summaries_off";  // S skips AI
+    if (intent === "summaries_ai" && s.ai && !s.ai.available) {
+      toast(S.engine.noKey, "info", 4000); say(S.engine.noKey); return;
+    }
+    if (intent === "music") {                            // the Music knob (M)
+      const on = !(musicWant ?? musicOn());
+      musicWant = on; setMusic(on ? "on" : "off");
+      const r = await settingsCall("PUT", "settings", { values: { "live.song_detect": on } });
+      if (!r.ok) { musicWant = null; paint(); }
+      toast(r.ok ? (on ? S.music.on : S.music.off) : S.toast.failed, r.ok ? "ok" : "warn");
+      if (r.ok) say(on ? S.music.on : S.music.off);
+      return;
     }
     if (intent === "view") return setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
     if (intent === "voice" && REMOTE) return;            // Live Remote may not change it (the knob is hidden there)
@@ -345,6 +436,19 @@ export function render(el, store) {
     setVoice(vOn ? "on" : "off");
     const vk = q("[data-k-voice]");
     vk.dataset.state = !vOn ? "off" : s.voice?.enabled && s.voice?.model === false ? "missing" : s.voice?.state || "starting";
+    paintPop(s.voice || {});
+
+    if (musicWant !== null && musicWant === musicOn()) musicWant = null;
+    setMusic((musicWant ?? musicOn()) ? "on" : "off");
+    q("[data-k-music]").dataset.state = (musicWant ?? musicOn()) ? (s.song && s.song_auto ? "song" : "on") : "off";
+
+    const sm = s.ai?.summaries || { selected: "local", state: "local" };
+    setSumm(sm.selected);
+    const sk = q("[data-k-summ]");
+    sk.dataset.state = !vOn ? "idle" : sm.selected === "ai" && sm.state !== "ai" ? "fallback" : sm.selected;
+    sk.classList.toggle("nokey", !!s.ai && !s.ai.available);
+    sk.title = !vOn ? `${S.summaries.title}\n${S.summaries.voiceOff}`
+      : sk.dataset.state === "fallback" ? (s.ai && !s.ai.available ? S.engine.noKey : S.summaries.fallback) : S.summaries.title;
 
     const hidden = !!s.paused;
     const hb = q("[data-hide]");

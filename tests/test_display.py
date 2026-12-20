@@ -45,6 +45,7 @@ def _live(tmp_path, monkeypatch, pp_port=None, **pp):
     live = Live(cfg, types.SimpleNamespace(file=None, settings=str(tmp_path / "settings.yaml")))
     live.settings_path = tmp_path / "settings.yaml"
     live.log_path = tmp_path / "log.jsonl"
+    live._models_missing = lambda: []     # the problem must not depend on this machine's model cache
     return live
 
 

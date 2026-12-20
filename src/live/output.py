@@ -44,7 +44,8 @@ class OutputMixin:
         st = pp.status() if hasattr(pp, "status") else {
             "connected": getattr(pp, "last_error", None) is None, "since": None,
             "last_ms": getattr(pp, "last_ms", None), "error_code": None, "enabled": True}
-        return {"paused": self.paused, "held": self.held, "song": self.song_on, "song_auto": self.song_auto, "pp": st,
+        return {"paused": self.paused, "held": self.held, "song": self.song_on, "song_auto": self.song_auto,
+                "song_detect": bool(self.lc.get("song_detect", False)), "pp": st,
                 "corrections_n": self._corrections[str(self.log_path)]}
 
     # --- the pipeline's way onto the screen ------------------------------------------------

@@ -51,6 +51,16 @@ Plan, measurements and every decision: [docs/live_voice_plan.md](docs/live_voice
       recording and its 39 marked errors (neither is on the dev Mac).
 - [ ] Developer ID signing and notarization of the DMG with `site/voice` (needs the certificate).
 - [ ] Decide the default for a new install after R2 (now Local; DECISIONS 2026-11-10).
+- [x] **Always voice both directions** (user, 2026-12-20): `voice.en.enabled` is gone (DECISIONS 2026-12-20).
+  - [x] **Language-switch buffer** (`voice.switch_chunks: 2`, `voice.switch_words: 8`): a short aside is
+        spoken in place and does not cut the sentence; two phrases or 8 words switch the voice.
+  - [ ] **Measure it on the eulogy replay** (9 switches) and on a Romanian sermon with English quotes:
+        the overlap at each switch and whether any aside was cut, then settle the two numbers.
+- [x] **Live screen controls** (2026-12-20): Music knob (M, `live.song_detect`), Summaries knob (S, Off / Local /
+      AI, `voice.summaries`), Translator Local / AI only (AI Catchup dropped; settings v2 migrates it), the
+      outer columns at the edges, an (i) next to Live Voice with the listener address and QR code.
+  - [ ] Check in the Mac app itself: the QR code in the (i) card (the app draws it; a browser shows only the address) and the knobs on Live Remote
+        (Music and Summaries are hidden there, like Live Voice).
 
 ## Accuracy / data
 - [ ] Learn from corrections immediately: suggested spelling rules, term-list and glossary

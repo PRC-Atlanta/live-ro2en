@@ -291,9 +291,11 @@ class PP:
         return True
 
 
-def live_with(tmp_path, reply=lambda kw: "Answer from the API.", selected=True, key=True, local=None, **cfg):
+def live_with(tmp_path, reply=lambda kw: "Answer from the API.", selected=True, key=True, local=None,
+              summaries="ai", **cfg):
     conf = yaml.safe_load(open(ROOT / "config.yaml"))
     conf["ai"] = {**conf["ai"], "enabled": selected, "retry_s": 0.05, **cfg}
+    conf["voice"] = {**conf["voice"], "summaries": summaries}
     live = Live(conf, types.SimpleNamespace(file=None, settings=str(tmp_path / "settings.yaml")))
     live.log_path = tmp_path / "log.jsonl"
     live.tr = local or types.SimpleNamespace(translate=lambda t, *a, **k: "Local: " + t)
@@ -572,27 +574,29 @@ def test_no_second_try_without_the_time_for_it(tmp_path):
     live._ai_engine.close()
 
 
-def test_ai_catchup_translates_locally_and_sends_only_the_summaries(tmp_path):
-    """AI Catchup (the knob's middle position, ai.catchup): the captions come from the local models and
-    nothing about them goes to the API; Live Voice's catch-up summaries are written by the AI."""
-    live = live_with(tmp_path, lambda kw: "Tatăl meu m-a învățat să citesc Biblia în fiecare seară.", selected=False)
+def test_summaries_have_their_own_knob_apart_from_the_translator(tmp_path):
+    """The Summaries knob (voice.summaries): who writes Live Voice's catch-up summaries, apart from who
+    translates. Local captions + AI summaries is what the Translator's AI Catchup used to be."""
+    live = live_with(tmp_path, lambda kw: "Tatăl meu m-a învățat să citesc Biblia în fiecare seară.",
+                     selected=False, summaries="local")
     live.lang.set_mode("ro-en")
     live.running = True
-    code, st = live.set_engine("catchup")
+    code, st = live.set_summaries("ai")
     check_state(st)
-    assert code == 200 and st["ai"]["selected"] == "catchup" and st["ai"]["state"] == "catchup"
-    assert live.cfg["ai"]["enabled"] is False and live.cfg["ai"]["catchup"] is True
+    assert code == 200 and st["ai"]["selected"] == "local" and st["ai"]["state"] == "local"
+    assert st["ai"]["summaries"] == {"selected": "ai", "state": "ai"} and live.cfg["voice"]["summaries"] == "ai"
     live._handle(clause(1, time.time() - 20, ro="Bună dimineața tuturor fraților și surorilor."))
     assert recs(live)[-1]["engine"] == "local" and recs(live)[-1]["translation"].startswith("Local:")
     assert live.client.calls == []                                   # the caption never reached the API
     res = live._voice_summary(TEXT, "ro", time.time() + 4)
     assert res["ok"] and res["engine"] == "ai" and len(live.client.calls) == 2    # two lengths at once
     assert live._voice_full_state()["summarizer"] is True
-    assert [x["selected"] for x in recs(live) if x.get("event") == "engine"] == ["catchup"]
-    code, st = live.set_engine("ai")                                 # AI clears Catchup, and back
-    assert st["ai"]["selected"] == "ai" and live.cfg["ai"]["catchup"] is False
+    assert [x["selected"] for x in recs(live) if x.get("event") == "summaries"] == ["ai"]
+    code, st = live.set_engine("ai")                                 # the Translator leaves Summaries alone
+    assert st["ai"]["selected"] == "ai" and st["ai"]["summaries"]["selected"] == "ai"
     code, st = live.set_engine("local")
-    assert st["ai"]["selected"] == "local" and live.cfg["ai"]["enabled"] is False and live.cfg["ai"]["catchup"] is False
+    assert st["ai"]["selected"] == "local" and live.cfg["ai"]["enabled"] is False
+    assert st["ai"]["summaries"]["selected"] == "ai"
 
     class Gen:
         name, tr = "local", object()
@@ -600,12 +604,40 @@ def test_ai_catchup_translates_locally_and_sends_only_the_summaries(tmp_path):
         def generate(self, texts, lang):
             return "Tatăl meu m-a învățat să citesc Biblia."
     live._voice_summarizer = lambda: Gen()
+    live.set_summaries("local")
     n = len(live.client.calls)
     assert live._voice_summary(TEXT, "ro", time.time() + 4)["engine"] == "local"   # Local: summaries stay here
     assert len(live.client.calls) == n
-    nokey = live_with(tmp_path / "k" if (tmp_path / "k").mkdir() is None else tmp_path, selected=False, key=False)
-    code, body = nokey.set_engine("catchup")
-    assert code == 409 and body["error"] == "no_key"
+    code, st = live.set_summaries("off")                             # Off: none at all, the voice skips ahead
+    assert code == 200 and st["ai"]["summaries"]["selected"] == "off"
+    assert live._voice_full_state()["summarizer"] is False
+    assert live._voice_summary(TEXT, "ro", time.time() + 4) == {"ok": False, "reason": "off", "text": "",
+                                                                "gemma_s": 0.0, "engine": None}
+    assert live.set_summaries("loud")[0] == 400
+    code, st = live.set_engine("catchup")                           # an older Live Remote's AI Catchup
+    assert st["ai"]["selected"] == "local" and st["ai"]["summaries"]["selected"] == "ai"
+    nokey = live_with(tmp_path / "k" if (tmp_path / "k").mkdir() is None else tmp_path, selected=False, key=False,
+                      summaries="local")
+    for call in (lambda: nokey.set_summaries("ai"), lambda: nokey.set_engine("catchup")):
+        code, body = call()
+        assert code == 409 and body["error"] == "no_key"
+    live._ai_engine.close()
+
+
+def test_ai_summaries_show_local_on_the_knob_while_the_ai_is_down(tmp_path):
+    live = live_with(tmp_path, lambda kw: err("APIConnectionError"), selected=False)
+
+    class Gen:
+        name, tr = "local", object()
+
+        def generate(self, texts, lang):
+            return "Tatăl meu m-a învățat să citesc Biblia."
+    live._voice_summarizer = lambda: Gen()
+    res = live._voice_summary(TEXT, "ro", time.time() + 4)
+    assert res["engine"] == "local"
+    st = live.state()["ai"]
+    assert st["selected"] == "local" and st["state"] == "local"     # the captions were never the AI's
+    assert st["summaries"] == {"selected": "ai", "state": "local"}  # amber on the Summaries knob
     live._ai_engine.close()
 
 

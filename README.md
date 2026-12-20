@@ -173,9 +173,14 @@ Test without ProPresenter: `.venv-mt/bin/python src/live/mock_propresenter.py --
 Voice**; listeners join the church Wi-Fi, scan the QR code shown there and tap **Ascultă în
 română** (or **Listen in English**, when English is on). The page is served by this Mac on port
 8767 (`voice.port`), to private addresses only. The **VOICE** light on the Live screen shows
-its state and the listeners per language. The voice (Supertonic 3, voice M2) runs in its own
-process and never holds captions back; when it falls more than 10 s behind it speaks a short
-summary instead, never over Scripture. The design, the measurements and every decision are in
+its state and the listeners per language; the **(i)** next to the Live Voice knob shows the
+listener address and QR code. It always speaks both directions: the English translation when
+Romanian is spoken, the Romanian one when English is, and it follows a change of language only
+after two phrases (or 8 words) in the new one, so a short aside does not cut a sentence in two.
+The voice (Supertonic 3, voice M2) runs in its own process and never holds captions back; when it
+falls more than 10 s behind it speaks a short summary instead, never over Scripture. Who writes
+the summaries is the **Summaries** knob (key **S**): Off (it only speeds up, then skips ahead),
+Local (this Mac) or AI (Claude Haiku). The design, the measurements and every decision are in
 `docs/live_voice_plan.md`. From the source it needs its own environment:
 
 ```bash
@@ -184,8 +189,8 @@ python3.12 -m venv .venv-voice && .venv-voice/bin/pip install -r requirements/vo
 ```
 
 **AI / Local** (the Translator knob on the Live screen, key **A**) chooses who writes the English
-and Romanian translations and the voice's summaries: **Local** is the models on this Mac, with no
-network at all; **AI** is Claude Haiku 5.5 and reaches `api.anthropic.com` and nothing else. In
+and Romanian translations: **Local** is the models on this Mac, with no network at all; **AI** is
+Claude Haiku 5.5 and reaches `api.anthropic.com` and nothing else (as do AI summaries). In
 AI mode the local models stay loaded: any phrase the AI does not answer in time is translated
 locally, the knob turns amber, and it goes back to AI by itself. The API key is typed once in
 **Settings → AI** and kept in the macOS Keychain (from the source, `ANTHROPIC_API_KEY`

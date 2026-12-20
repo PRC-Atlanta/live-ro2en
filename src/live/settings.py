@@ -31,7 +31,7 @@ import paths
 from textnorm import merge_spellings, name_variants
 from translate import read_glossary
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # apply: now = used from the next phrase; start = from the next Start (restart_required while
 # live); launch = a default for the next app launch (the live switch is its own control).
@@ -64,11 +64,12 @@ FIELDS: dict[str, dict] = {
     "display.remote":          {"group": "propresenter", "type": "bool", "apply": "now"},
     # the AI / Local knob (aimode.py): Claude Haiku 5.5 with the local models as a hot spare
     "ai.enabled":              {"group": "basic", "type": "bool", "apply": "now", "default": False},
-    "ai.catchup":              {"group": "basic", "type": "bool", "apply": "now", "default": False},
     "ai.timeout_s":            {"group": "advanced", "type": "num", "min": 1.0, "max": 6.0, "apply": "now", "default": 2.5},
     # Live Voice (docs/live_voice_plan.md §5, §8)
     "voice.enabled":           {"group": "voice", "type": "bool", "apply": "now", "default": False},
-    "voice.en.enabled":        {"group": "voice", "type": "bool", "apply": "now", "default": True},
+    # who writes Live Voice's catch-up summaries (the Summaries knob): off = speed up, then skip ahead
+    "voice.summaries":         {"group": "voice", "type": "enum", "choices": ["off", "local", "ai"], "apply": "now",
+                                "default": "local"},
     "voice.speed":             {"group": "voice", "type": "num", "min": 1.0, "max": 1.5, "apply": "now", "default": 1.25},
     "voice.speed_max":         {"group": "voice", "type": "num", "min": 1.0, "max": 1.75, "apply": "now", "default": 1.5},
     "voice.port":              {"group": "voice", "type": "int", "min": 1024, "max": 65535, "apply": "now", "default": 8767},
@@ -240,7 +241,20 @@ def _v0_to_v1(d: dict) -> dict:
     return d
 
 
-MIGRATIONS = {0: _v0_to_v1}
+def _v1_to_v2(d: dict) -> dict:
+    """2026-12-20: the Translator knob lost AI Catchup to the Summaries knob. AI Catchup (`ai.catchup`) and AI
+    (whose summaries went to the AI too) keep AI summaries as `voice.summaries: ai`. Live Voice always speaks
+    both directions: `voice.en.enabled` is gone (`clean` drops it)."""
+    d = copy.deepcopy(d)
+    ai_cfg = d.get("ai") if isinstance(d.get("ai"), dict) else {}
+    if ai_cfg.pop("catchup", False) is True or ai_cfg.get("enabled") is True:
+        v = d.setdefault("voice", {}) if isinstance(d.get("voice", {}), dict) else None
+        if v is not None:
+            v.setdefault("summaries", "ai")
+    return d
+
+
+MIGRATIONS = {0: _v0_to_v1, 1: _v1_to_v2}
 
 
 def migrate(d: dict) -> tuple[dict, int]:
@@ -306,9 +320,13 @@ def read_user(path, cfg: dict) -> tuple[dict, list[str]]:
 
 
 def dump_user(user: dict) -> str:
+    out = copy.deepcopy(user)
+    # an older app (schema 1) reading this file keeps AI summaries as its AI Catchup: v2 drops the key again
+    if get(out, "voice.summaries") == "ai" and not get(out, "ai.enabled"):
+        put(out, "ai.catchup", True)
     return ("# Your changes to the Live RO2EN defaults. Written by the app (Settings); only\n"
             "# the settings you changed are listed.\n" +
-            yaml.safe_dump({"schema_version": SCHEMA_VERSION, **user}, allow_unicode=True, sort_keys=False))
+            yaml.safe_dump({"schema_version": SCHEMA_VERSION, **out}, allow_unicode=True, sort_keys=False))
 
 
 def apply_user(base: dict, user: dict) -> dict:
@@ -460,7 +478,7 @@ class SettingsMixin:
                           ("caption_max_lag_s", "max_lag_s")):
             if f"live.{key}" in changed and hasattr(self.caps, attr):
                 setattr(self.caps, attr, float(get(self.cfg, f"live.{key}") or 0))
-        if any(k.startswith("ai.") for k in changed) and hasattr(self, "_ai_settings_changed"):
+        if any(k.startswith("ai.") or k == "voice.summaries" for k in changed) and hasattr(self, "_ai_settings_changed"):
             self._ai_settings_changed(changed)
         if any(k.startswith("voice.") for k in changed) and hasattr(self, "_voice_settings_changed"):
             self._voice_settings_changed(changed)

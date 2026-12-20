@@ -8,7 +8,14 @@ live (§2.2), applies the operator's corrections (§2.4), and publishes each sen
 log and to the voice process.
 
 One builder per voice language: "ro" speaks the Romanian translation of an English speaker, "en" the
-English translation of a Romanian speaker (§14)."""
+English translation of a Romanian speaker (§14). Both are always voiced (2026-12-20).
+
+A change of language waits to be sure (the switch buffer, `switch_chunks` / `switch_words`): the chunks in
+the other language are kept aside, and the language the voice is speaking goes on as if they were not
+there. Enough of them in a row, or enough words, and the voice switches: the old language's open sentence
+is closed and the new one starts with the chunks kept aside. A speaker who comes back before that made an
+aside (a quote, an "Amen" in the other language): it is spoken where it came, as a sentence of its own,
+and the sentence it interrupted goes on whole instead of being cut in two."""
 from __future__ import annotations
 
 import collections
@@ -21,7 +28,8 @@ import scripture
 import sentences
 from captions import _KEEP_CAP, _LOWER
 
-DEFAULTS = {"pause_s": 0.6, "max_words": 30, "cap_words": 45, "comma_lo_s": 0.3, "flush_s": 4.0}
+DEFAULTS = {"pause_s": 0.6, "max_words": 30, "cap_words": 45, "comma_lo_s": 0.3, "flush_s": 4.0,
+            "switch_chunks": 2, "switch_words": 8}
 KEEP = 10                       # published sentences an operator's correction can still reach
 QUIET_FLUSH = 1.0               # × flush_s: an open sentence is published when the voice has been silent this long
                                 # (M6, §9: 1 × was measured against 1.5 × and against not doing it at all)
@@ -355,6 +363,8 @@ class SpeechMixin:
         self._speech_shown: collections.deque = collections.deque(maxlen=40)   # (chunk id, voice language or None)
         self._speech_gen = 0                           # Hide / Show / Blank / Song since a chunk was shown
         self._speech_names_cache: tuple = (0.0, {})    # (when, {lang: names})
+        self._speech_cur: str | None = None            # the language the voice is speaking (the switch buffer)
+        self._speech_aside: list[dict] = []            # the other language's chunks until the switch is sure
         self.sentences_n = 0
 
     def _speech_reset(self):
@@ -366,6 +376,8 @@ class SpeechMixin:
             self._speech_reading.reset()
             self._speech_since_verse = 10 ** 9
             self._speech_off = None
+            self._speech_cur = None
+            self._speech_aside = []
 
     # --- settings -----------------------------------------------------------------------
     def voice_cfg(self) -> dict:
@@ -375,9 +387,8 @@ class SpeechMixin:
         return bool(self.voice_cfg().get("enabled", False))
 
     def voice_lang_enabled(self, lang: str) -> bool:
-        if not self.voice_enabled():
-            return False
-        return lang == "ro" or bool((self.voice_cfg().get("en") or {}).get("enabled", True))
+        """Both directions are always voiced when Live Voice is on (2026-12-20: voice.en.enabled is gone)."""
+        return self.voice_enabled() and lang in ("ro", "en")
 
     def _speech_next_sid(self) -> int:
         self._speech_sid += 1
@@ -457,13 +468,13 @@ class SpeechMixin:
             holy = ref is not None or self._speech_since_verse <= scripture.CHUNKS
             if mark is None:
                 return
-            other = "en" if tgt == "ro" else "ro"
-            self._speech_pump(force=True, only=other)   # the speaker switched language: decide what waits,
-            self._speech_flush(other, "flush")          # then close the other language's sentence
             prev = mark.get("prev")
             if prev is not None and prev[1]:            # a late verse: the caption before it left the screen
+                aside = [c for c in self._speech_aside if c["id"] == prev[0] and c["lang"] == prev[1]]
                 waiting = [c for c in self._speech_q if c["id"] == prev[0] and c["lang"] == prev[1]]
-                if waiting:                             # not decided yet: it simply never joins a sentence
+                if aside:                               # still kept aside: it simply goes
+                    self._speech_aside.remove(aside[0])
+                elif waiting:                             # not decided yet: it simply never joins a sentence
                     self._speech_q.remove(waiting[0])
                 else:
                     b = self._speech_builders.get(prev[1])
@@ -474,7 +485,7 @@ class SpeechMixin:
             if mark["lang"] is None:
                 return                                  # this language is not voiced
             v = verse[0] if isinstance(verse, list) and verse else verse
-            self._speech_q.append({
+            self._speech_gate({
                 "id": ev.get("id"), "lang": tgt, "text": text, "src": src,
                 "t_speech": ev.get("t_speech", ev.get("t_start")), "t_end": ev.get("t_end"),
                 "shown_wall": t_display, "wall": time.time(), "scripture": holy,
@@ -482,7 +493,66 @@ class SpeechMixin:
                 "caught_up": ev.get("caught_up", 1),
                 # live.translate_sentences: the speaker's sentence ended here (not cut by its length)
                 "sentence_end": ev.get("sentence") in sentences.ENDS})
+
+    # --- the switch buffer -------------------------------------------------------------------
+    def _speech_gate(self, c: dict):
+        """A shown chunk on its way to its sentence: in the voice's language it goes on; in the other one it
+        waits aside until the switch is sure (module docstring)."""
+        cur = self._speech_cur
+        if cur is None or c["lang"] == cur:
+            if self._speech_aside:                      # back before the switch was sure: an aside
+                self._speech_release_aside(switch=False)
+            other = "en" if c["lang"] == "ro" else "ro"
+            ob = self._speech_builders.get(other)
+            if ob is not None and ob.parts:             # whatever is still open in the other language closes
+                self._speech_pump(force=True, only=other)
+                self._speech_flush(other, "flush")
+            self._speech_cur = c["lang"]
+            self._speech_q.append(c)
             self._speech_pump()
+            return
+        self._speech_aside.append(c)
+        if self._speech_switch_sure():
+            self._speech_release_aside(switch=True)
+        else:
+            self._speech_arm_flush()                    # a speaker who stops after it: see _speech_flush_tick
+
+    def _speech_switch_sure(self) -> bool:
+        cfg = self.voice_cfg()
+        n = int(cfg.get("switch_chunks", DEFAULTS["switch_chunks"]))
+        w = int(cfg.get("switch_words", DEFAULTS["switch_words"]))
+        words = sum(len(str(x.get("text") or "").split()) for x in self._speech_aside)
+        return len(self._speech_aside) >= max(1, n) or (w > 0 and words >= w)
+
+    def _speech_add_now(self, c: dict, gap: float):
+        c["shown"] = c["shown_wall"] - self._speech_offset()
+        for s in self._speech_builder(c["lang"]).add(c, gap):
+            self._speech_publish(s)
+        self._speech_last_add = time.time()
+
+    def _speech_release_aside(self, switch: bool):
+        """`switch`: the speaker changed language; the old one's open sentence closes and the chunks kept
+        aside start the new one. Else they were an aside: spoken now as a sentence of their own, while the
+        old language's open sentence stays open for what the speaker says next."""
+        aside, self._speech_aside = self._speech_aside, []
+        if not aside:
+            return
+        lang, old = aside[0]["lang"], self._speech_cur
+        if switch:
+            if old is not None:
+                self._speech_pump(force=True, only=old)     # decide what waits in the old language,
+                self._speech_flush(old, "flush")            # then close its sentence
+            self._speech_cur = lang
+            self._speech_q.extend(aside)
+            self._speech_pump()
+            if getattr(self, "running", False):
+                self._log_event({"event": "voice_switch", "lang": lang, "chunks": len(aside)})
+            return
+        for i, c in enumerate(aside):
+            self._speech_add_now(c, NO_NEXT if i == len(aside) - 1 else 0.0)
+        self._speech_flush(lang, "flush")
+        if getattr(self, "running", False):
+            self._log_event({"event": "voice_aside", "lang": lang, "chunks": len(aside)})
 
     def _speech_gap(self, c: dict, nxt: dict | None) -> float | None:
         """Seconds from the end of chunk `c` to the next speech; None when it is not known yet (§2.2)."""
@@ -574,6 +644,13 @@ class SpeechMixin:
         the speaker says next becomes a new sentence (Built M6, §9)."""
         with self._speech_lock:
             self._speech_flush_timer = None
+            if self._speech_aside:                      # the other language, and then nothing: it was a switch
+                flush_s = float(self.voice_cfg().get("flush_s", DEFAULTS["flush_s"]))
+                waited = time.time() - self._speech_aside[-1]["wall"]
+                if waited >= 3 * flush_s or (waited >= flush_s and self._speech_idle()):
+                    self._speech_release_aside(switch=True)
+                else:
+                    self._speech_arm_flush()            # look again; the voice's own language goes on below
             if self._speech_q:                          # still deciding a chunk: look again
                 self._speech_pump()
                 if self._speech_q:
@@ -680,6 +757,9 @@ class SpeechMixin:
             if not self._speech_shown:
                 return
             cid, lang = self._speech_shown.pop()
+            if self._speech_aside and self._speech_aside[-1]["id"] == cid:   # still kept aside: it just goes
+                self._speech_aside.pop()
+                return
             b = self._speech_builders.get(lang) if lang else None
             if b is not None:
                 self._speech_tell(*b.retract(cid), why="retract")
@@ -693,6 +773,14 @@ class SpeechMixin:
             if not self._speech_shown:
                 return
             cid, lang = self._speech_shown[-1]
+            if self._speech_aside and self._speech_aside[-1]["id"] == cid:   # still kept aside: new text there
+                if str(text or "").strip():
+                    self._speech_aside[-1]["text"] = text
+                    if self._speech_switch_sure():      # long enough now to be a switch
+                        self._speech_release_aside(switch=True)
+                else:
+                    self._speech_aside.pop()            # emptied: nothing to say
+                return
             b = self._speech_builders.get(lang) if lang else None
             if b is not None:
                 self._speech_tell(*b.set_text(cid, text), why="correct")
@@ -700,8 +788,9 @@ class SpeechMixin:
     def _speech_discard(self, why: str):
         """Hide, Blank, Song: the open sentence and the chunks still waiting are dropped."""
         with self._speech_lock:
-            n = len(self._speech_q) + sum(b.discard() for b in self._speech_builders.values())
+            n = len(self._speech_q) + len(self._speech_aside) + sum(b.discard() for b in self._speech_builders.values())
             self._speech_q.clear()
+            self._speech_aside = []
             self._speech_shown.clear()
             self._speech_gen += 1
             self._speech_reading.reset()
@@ -712,6 +801,7 @@ class SpeechMixin:
     def _speech_stop(self):
         """Stop: what is open is published (`flush`), so the last words are spoken."""
         with self._speech_lock:
+            self._speech_release_aside(switch=True)     # the last words, whichever language they were in
             self._speech_pump(force=True)
             for lang in list(self._speech_builders):
                 self._speech_flush(lang, "flush")

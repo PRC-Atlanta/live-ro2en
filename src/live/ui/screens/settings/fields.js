@@ -46,6 +46,8 @@ export const FIELDS = {
       info: "The speech level auto gain aims for. -20 is the middle of the sound meter's GOOD band." },
     { key: "live.vad_threshold", label: "Ignore music and singing", kind: "choice",
       options: [[0.35, "Gentle", "Keeps quiet speech"], [0.5, "Normal"], [0.65, "Strong", "Skips more music"]] },
+    { key: "live.song_detect", label: "Pause captions during songs", kind: "toggle",
+      info: "When singing is heard, captions pause by themselves (the same as Song) and come back when the talking starts again. The same switch as the Music knob on the Live screen (key M)." },
   ],
 
   // ---- Names & words (the three lists are built by hand) ----
@@ -84,8 +86,9 @@ export const FIELDS = {
 
   // ---- Live Voice (the switch, the address and Test voice are built by hand) ----
   voiceMore: [
-    { key: "voice.en.enabled", label: "Also speak the English translation", kind: "toggle",
-      info: "The English translation of a Romanian speaker, in the same stream. Off: only the Romanian translation of an English speaker is spoken. Changing it restarts the voice (a few seconds)." },
+    { key: "voice.summaries", label: "When the voice falls behind", kind: "choice",
+      options: [["off", "Off", "Speed up, then skip ahead"], ["local", "Local", "This Mac writes a summary"], ["ai", "AI", "Claude Haiku writes it"]],
+      info: "More than 10 s behind the speaker, the voice speaks a short summary of what it missed, never over Scripture. Off: it only speeds up and then skips ahead. AI needs a key (Settings → AI); this Mac writes them when the AI does not answer. The same switch as the Summaries knob on the Live screen (key S)." },
     { key: "voice.speed", label: "Speed", kind: "number", min: 1.0, max: 1.5, step: 0.05, unit: "×",
       info: "1.25 was chosen by ear. The voice never adds pauses of its own." },
     { key: "voice.speed_max", label: "Top speed when behind", kind: "number", min: 1.0, max: 1.75, step: 0.05, unit: "×",

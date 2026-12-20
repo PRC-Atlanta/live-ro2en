@@ -7,7 +7,9 @@ export const KEYS = {
   escape: "blank",
   "1": "mode_auto", "2": "mode_ro", "3": "mode_en",
   q: "quality",
-  a: "engine",            // the AI / Local knob
+  a: "engine",            // the Translator knob: AI / Local
+  s: "summaries",         // the Summaries knob: Off / Local / AI
+  m: "music",             // the Music knob: Off / Auto (live.song_detect)
   l: "voice",             // the Live Voice knob: on / off
   backspace: "retract",
   e: "fix",               // opens the fix-last-caption box, which then posts `correct`
@@ -37,10 +39,13 @@ export function callFor(intent, s, extra = {}) {
     case "mode_en": return ["mode", { mode: "en-ro" }];
     case "quality": return ["profile", { profile: profiles[(profiles.indexOf(s.profile) + 1) % profiles.length] }];
     case "quickest": return ["profile", { profile: "fast" }];
-    case "engine": return ["engine", { engine: { local: "catchup", catchup: "ai", ai: "local" }[s.ai?.selected || "local"] }];
+    case "engine": return ["engine", { engine: (s.ai?.selected || "local") === "ai" ? "local" : "ai" }];
     case "engine_ai": return ["engine", { engine: "ai" }];
-    case "engine_catchup": return ["engine", { engine: "catchup" }];
     case "engine_local": return ["engine", { engine: "local" }];
+    case "summaries": return ["summaries", { summaries: { off: "local", local: "ai", ai: "off" }[s.ai?.summaries?.selected || "local"] }];
+    case "summaries_off": return ["summaries", { summaries: "off" }];
+    case "summaries_local": return ["summaries", { summaries: "local" }];
+    case "summaries_ai": return ["summaries", { summaries: "ai" }];
     case "retract": return ["retract", {}];
     case "correct": return ["correct", { text: extra.text ?? "" }];
     case "terms": return ["terms", { lines: extra.lines ?? [], save: !!extra.save }];

@@ -27,7 +27,11 @@ absolute path in commands.
      `cd "<repo>" && LIVE_HOME="$HOME/Library/Application Support/Live RO2EN" LIVE_LOG_DIR="$PWD/logs" exec .venv-mt/bin/python src/live/app.py`
      `LIVE_HOME` makes it use the installed app's models and settings (input device, gain,
      names); without it a clone that never ran Setup stops at `needs_setup` ("models
-     missing"). `LIVE_LOG_DIR` keeps the service logs in the repo's `logs/`. Drop both only if
+     missing"). **Live Voice:** if the clone has no `.venv-voice` (`ls "<repo>/.venv-voice/bin/python"`)
+     and the app is installed, add the app's own voice runtime in front of `exec`, or Live
+     Voice stops with "the voice could not start":
+     `LIVE_VOICE_PYTHON="/Applications/Live RO2EN.app/Contents/Resources/runtime/bin/python3.12" LIVE_VOICE_PYTHONPATH="/Applications/Live RO2EN.app/Contents/Resources/site/voice:/Applications/Live RO2EN.app/Contents/Resources/site/common"`
+     (checked 2026-12-20: the clone's `src/voice` runs on it, both languages, the same model). `LIVE_LOG_DIR` keeps the service logs in the repo's `logs/`. Drop both only if
      that Application Support folder doesn't exist. Add `--autostart` only if the user asked
      for captions to start by themselves.
    - **app:** `open -a "Live RO2EN"`. It picks its own port and logs to
