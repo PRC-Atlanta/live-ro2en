@@ -6,6 +6,7 @@
 import { S } from "../i18n/strings.en.js";
 import { send, messageFor } from "./actions.js";
 import { toast } from "./toast.js";
+import { REMOTE } from "../core/api.js";
 
 // Loads styles/live.css once; resolves when it has applied (so nothing flashes unstyled).
 let loaded = null;
@@ -66,6 +67,11 @@ export function frame(el, opts = {}) {
   tb("display").onclick = () => window.open(new URL("display.html", location.href).href, "lt-captions");
   for (const [n, screen] of Object.entries(GOES)) if (!tb(n).onclick) tb(n).onclick = go(screen);
   if (opts.onNames) tb("names").onclick = opts.onNames;
+  if (REMOTE) {             // Live Remote shows the Live screen only: other screens and windows stay on the captions Mac
+    const there = () => toast(S.toast.onCaptionsMac, "info");
+    for (const n of ["setup", "display", "monitor", "settings", "help"]) tb(n).onclick = there;
+    if (!opts.onNames) tb("names").onclick = there;
+  }
   // only the Live button stands for Live; Settings and Help for themselves
   for (const n of ["live", "monitor", "settings", "help"]) if (here === n) tb(n).setAttribute("aria-current", "page");
   const api = {

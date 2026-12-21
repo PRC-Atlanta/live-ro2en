@@ -23,7 +23,7 @@ export function baseState() {
     pp_error: null, warnings: [], counts: {}, alerts: [],
     translator: "nllb:nllb-200-distilled-1.3B", stt: "jackrabbit-ctc-lm-b8",
     phase: "ready", progress: null,
-    audio: { device: "Behringer UMC204HD", rms_db: -60, peak_db: -60, speech: false, last_voice_s: null, ok: true, engine: true, gain_db: 0, gain_auto: false },
+    audio: { device: "Behringer UMC204HD", rms_db: -60, peak_db: -60, speech: false, clip: false, last_voice_s: null, ok: true, engine: true, gain_db: 0, gain_auto: false },
     pp: { connected: true, since: Date.now() / 1000 - 600, last_ms: 3, error_code: null, enabled: true },
     display: { size: "large", lines: 2, colors: "white_on_black", network: false, show_hidden: false, remote: false, url: null, network_error: null },
     remote: { enabled: false, pin: null, clients: 0 },
@@ -35,7 +35,7 @@ export function baseState() {
              session: { items: 0, delay_median_s: null, within_10s_pct: null, summaries: 0, summaries_refused: 0, cut: 0,
                         peak_listeners: { ro: 0, en: 0 } } },
     pace: { state: "ok", behind_s: null }, backlog: { n: 0, oldest_s: null },
-    paused: false, held: false, song: false, song_auto: false, song_detect: false, problem: null, auto_actions: [],
+    paused: false, held: false, song: false, song_auto: false, song_detect: false, caption_view: "screen", problem: null, auto_actions: [],
     elapsed_s: null, first_word_ok_pct: null, rehearsal: false, session_terms_n: 0, corrections_n: 0, preflight: null,
   };
 }
@@ -132,6 +132,7 @@ const MOCK_FIELDS = {
   "live.hold_slow_s": { group: "advanced", type: "num", min: 0, max: 10, apply: "now" },
   "live.overlap_trim": { group: "advanced", type: "bool", apply: "now" },
   "live.song_detect": { group: "advanced", type: "bool", apply: "now" },
+  "live.caption_view": { group: "advanced", type: "enum", choices: ["heard", "screen", "both"], apply: "now" },
   "live.song_symbol": { group: "advanced", type: "enum", choices: ["♪", ""], apply: "now" },
   "live.sentence_pause_s": { group: "advanced", type: "num", min: 0, max: 3, apply: "now" },
   "live.translate_sentences": { group: "advanced", type: "bool", apply: "now", default: true },
@@ -161,7 +162,7 @@ const MOCK_DEFAULTS = {
   "propresenter.host": "127.0.0.1", "propresenter.port": 50001, "propresenter.message_id": "Live Translation",
   "propresenter.token_name": "Text", "propresenter.max_lines": 2, "propresenter.max_chars_per_line": 42,
   "propresenter.stage_message": false, "live.vad_threshold": 0.5,
-  "live.hold_min_words": 4, "live.hold_s": 1.2, "live.phrase_min_words": 6, "live.hold_dangling": true, "live.hold_slow_s": 6.5, "live.overlap_trim": true, "live.song_detect": false, "live.song_symbol": "♪", "live.sentence_pause_s": 1.0, "live.translate_sentences": true, "live.caption_min_line_s": 2.5, "live.caption_reveal": true, "live.caption_reveal_wps": 1.5, "live.caption_read_wps": 2.7, "live.caption_min_read_s": 1.2, "live.caption_max_lag_s": 20, "live.caption_pages": true, "live.caption_flow": true, "live.caption_flow_max_chars": 50, "live.partial_every_s": 0, "live.lag_warn_s": 6.0, "live.gate_min_real": 0.6,
+  "live.hold_min_words": 4, "live.hold_s": 1.2, "live.phrase_min_words": 6, "live.hold_dangling": true, "live.hold_slow_s": 6.5, "live.overlap_trim": true, "live.song_detect": false, "live.caption_view": "screen", "live.song_symbol": "♪", "live.sentence_pause_s": 1.0, "live.translate_sentences": true, "live.caption_min_line_s": 2.5, "live.caption_reveal": true, "live.caption_reveal_wps": 1.5, "live.caption_read_wps": 2.7, "live.caption_min_read_s": 1.2, "live.caption_max_lag_s": 20, "live.caption_pages": true, "live.caption_flow": true, "live.caption_flow_max_chars": 50, "live.partial_every_s": 0, "live.lag_warn_s": 6.0, "live.gate_min_real": 0.6,
   "propresenter.health_every_s": 5, "live.keep_both_translators": "auto", "live.engine_restarts": 2,
   "propresenter.enabled": true, "display.size": "large", "display.lines": 2, "display.colors": "white_on_black",
   "display.network": false, "display.show_hidden": false, "display.remote": false,
@@ -306,7 +307,7 @@ export const mockBackend = {
     if (dev === "BlackHole 2ch") rms = null;
     else if (dev === MOCK_DEVICES[0].name) { rms = -44 + 4 * Math.sin(t * 3); speech = Math.sin(t / 2) > -0.3; }
     else if (this.now() - this.selT > 3000) { speech = Math.sin(t / 1.6) > -0.4; rms = speech ? -22 + 5 * Math.sin(t * 4) : -54; }
-    return { device: dev, rms_db: rms, peak_db: rms == null ? null : rms + 8, speech,
+    return { device: dev, rms_db: rms, peak_db: rms == null ? null : rms + 8, speech, clip: false,
              last_voice_s: speech ? 0 : 1, ok: rms != null, engine: true, gain_db: this.value("live.input_gain_db") ?? 0,
              gain_auto: !!this.value("live.input_gain_auto") };
   },
@@ -593,10 +594,10 @@ SCENARIOS.unbuilt = SCENARIOS.after;
 // remaining phases, the five sound-meter cases from docs/ui_mockup/compare.html, pace, and
 // problem scenarios whose pills agree with their banner
 const level = (t, lvl, { music = false } = {}) => {
-  if (lvl == null) return { rms_db: null, peak_db: null, speech: false, last_voice_s: 30, ok: true };
+  if (lvl == null) return { rms_db: null, peak_db: null, speech: false, clip: false, last_voice_s: 30, ok: true };
   const talking = !music && t % 20 < 16;
   const rms = music ? lvl + 3 * Math.sin(t / 2) : talking ? lvl + 5 * Math.sin(t / 2) : Math.min(lvl - 20, -56);
-  return { rms_db: rms, peak_db: Math.min(0, rms + 8), speech: talking, last_voice_s: talking ? 0 : 9 };
+  return { rms_db: rms, peak_db: Math.min(-1.5, rms + 8), speech: talking, clip: false, last_voice_s: talking ? 0 : 9 };
 };
 const SESSION0 = { items: 0, delay_median_s: null, within_10s_pct: null, summaries: 0, summaries_refused: 0, cut: 0,
                    peak_listeners: { ro: 0, en: 0 } };
@@ -620,7 +621,7 @@ Object.assign(SCENARIOS, {
   unloading: () => ({ phase: "unloading", status: "freeing memory" }),
   level_good: t => withLevel(t, -22),
   too_quiet: t => withLevel(t, -46),
-  clipping: t => { const s = withLevel(t, -6); return { ...s, audio: { ...s.audio, peak_db: 0 } }; },
+  clipping: t => { const s = withLevel(t, -6); return { ...s, audio: { ...s.audio, peak_db: 0, clip: true } }; },
   silence: t => withLevel(t, null),
   music: t => withLevel(t, -20, { music: true }),
   slow: t => ({ ...SCENARIOS.live(t), latency_last: 6.8, pace: { state: "slow", behind_s: 6.8 } }),

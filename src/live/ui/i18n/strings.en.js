@@ -225,6 +225,7 @@ export const S = {
 
   // what happens after a button or key
   toast: {
+    onCaptionsMac: "Open that on the captions Mac.",
     notBuilt: "That control isn't ready in this version yet.",
     failed: "That didn't work. Try again, or open Help.",
     offline: "Lost contact with the app. Trying again…",

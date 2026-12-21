@@ -376,15 +376,11 @@ kbd { font: 600 12px var(--num); color: var(--cyan-hi); background: #050b0e; bor
       border-radius: 3px; padding: 3px 7px; box-shadow: 0 0 6px rgba(70,214,236,.2); }
 
 /* phone width */
-/* Live Remote's full view (body.remote, core/api.js REMOTE): the console alone at its full width,
-   with no toolbar strip and no margin. Live Remote fits its window to it and scales the page, so
-   the layout never reflows. */
+/* Live Remote's full view (body.remote, core/api.js REMOTE): the Live screen exactly as on the captions
+   Mac (toolbar, every knob), at its full width with no margin. Live Remote fits its window to it and
+   scales the page, so the layout never reflows. Buttons that open another screen say to do it there. */
 .remote main:has(> .unit) { padding: 0; max-width: none; margin: 0; }
 .remote .unit { width: 990px; max-width: none; margin: 0; border: 0; box-shadow: none; }
-.remote .tbar { display: none; }
-/* ... without the Live Voice knob (Live Remote may not change that setting; its place stays, so
-   nothing moves) and without banner/strip buttons that open another screen (live.js hides them) */
-.remote [data-k-voice], .remote [data-k-summ], .remote [data-k-music] { visibility: hidden; }
 .bbtn[hidden], .ppstrip button[hidden] { display: none; }
 
 @media (max-width: 560px) { .hgrid { grid-template-columns: 1fr; } }

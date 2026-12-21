@@ -38,9 +38,12 @@ PIN_COOKIE = "live_pin"
 # quitting stay on this Mac, and so do settings beyond the gain and ProPresenter's switch.
 APP_CALLS = {("POST", "/api/" + a) for a in ("start", "stop", "pause", "hold", "song", "blank", "retract",
                                              "correct", "terms", "mode", "profile", "reconnect", "engine",
-                                             "restart_captions")} \
+                                             "restart_captions", "summaries", "rehearsal")} \
     | {("GET", "/api/state"), ("GET", "/api/terms"), ("PUT", "/api/settings")}
-APP_SETTINGS = {"live.input_gain_db", "live.input_gain_auto", "propresenter.enabled"}
+# the Live screen's own settings: gain, the Music and Live Voice knobs, the captions tab, ProPresenter's switch
+# (2026-12-21, user: the full view is the Live screen exactly as on the captions Mac)
+APP_SETTINGS = {"live.input_gain_db", "live.input_gain_auto", "propresenter.enabled",
+                "live.song_detect", "voice.enabled", "live.caption_view"}
 MAX_FAILS, FAIL_WINDOW_S = 10, 60.0     # wrong PINs from one address within the window: locked out
 GLOBAL_FAILS, GLOBAL_WINDOW_S = 50, 3600.0   # from all addresses in an hour: every address but the
                                              # last one that knew the PIN is locked out (many-IP guessing)

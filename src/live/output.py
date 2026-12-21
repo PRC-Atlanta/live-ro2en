@@ -46,6 +46,8 @@ class OutputMixin:
             "last_ms": getattr(pp, "last_ms", None), "error_code": None, "enabled": True}
         return {"paused": self.paused, "held": self.held, "song": self.song_on, "song_auto": self.song_auto,
                 "song_detect": bool(self.lc.get("song_detect", False)), "pp": st,
+                "caption_view": self.lc.get("caption_view") if self.lc.get("caption_view") in ("heard", "screen", "both")
+                else "screen",
                 "corrections_n": self._corrections[str(self.log_path)]}
 
     # --- the pipeline's way onto the screen ------------------------------------------------

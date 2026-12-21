@@ -21,19 +21,22 @@ export function createLevel(band = BAND) {
     }
     if (M.t0 == null) M.t0 = now;
     const rms = dbOr(a?.rms_db), peak = dbOr(a?.peak_db, rms), speech = !!a?.speech;
+    // the engine says when a sample reached full scale (raw input or after the gain); the
+    // automatic gain's limiter holds peaks at -1 dBFS, which is no clip. Without the flag: by peak.
+    const clip = typeof a?.clip === "boolean" ? a.clip : peak >= band.CLIP;
     M.decay(now);
     if (rms > M.val) M.val = rms;
     if (peak >= M.peak || now - M.peakT > 1500) { M.peak = peak; M.peakT = now; }
-    if (peak >= band.CLIP) M.clipT = now;
+    if (clip) M.clipT = now;
     if (rms > -70 && a?.ok !== false) M.sigT = now;
     if (speech) M.speechT = now;
     M.last = M.last.concat([{ t: now, rms, speech }]).filter(x => now - x.t <= 5000);   // 5 s
     const slot = Math.floor(now / 250);                                                   // a bar per 250 ms
     if (!M.bucket || M.bucket.slot !== slot) {
       if (M.bucket) M.hist = M.hist.concat([M.bucket]).slice(-120);                       // 30 s
-      M.bucket = { slot, db: rms, speech, clip: peak >= band.CLIP };
+      M.bucket = { slot, db: rms, speech, clip };
     } else {
-      M.bucket.db = Math.max(M.bucket.db, rms); M.bucket.speech ||= speech; M.bucket.clip ||= peak >= band.CLIP;
+      M.bucket.db = Math.max(M.bucket.db, rms); M.bucket.speech ||= speech; M.bucket.clip ||= clip;
     }
     M.key = M.judge(now);
     return M.key;

@@ -5,7 +5,7 @@
 stdout events (one JSON per line; docs/app_contract.md has the full list):
   {"type":"loading","label":..,"pct":..}                         while the models load
   {"type":"ready", ..., "hold": bool}
-  {"type":"level","rms_db":..,"peak_db":..,"speech":..,"gain_db":..,"auto":..}  ~10 Hz, the sound meter
+  {"type":"level","rms_db":..,"peak_db":..,"speech":..,"clip":..,"gain_db":..,"auto":..}  ~10 Hz, the sound meter
   {"type":"input","device":name}                                 each time the mic is opened
   {"type":"listen","on":bool}                                    hold <-> live acknowledged
   {"type":"partial","text":...}                                  (UI only)
@@ -53,6 +53,7 @@ SR = 16000
 LEVEL_FLOOR_DB = -120.0                     # "minus infinity" for the meter (JSON has no -inf)
 GAIN_MIN_DB, GAIN_MAX_DB = -12.0, 30.0      # the input gain fader's range
 AGC_TARGET_DB = -20.0                       # the middle of the meter's good band (-30..-10 dBFS)
+CLIP_FS = 10.0 ** (-0.1 / 20.0)              # a sample this close to full scale has clipped
 NAME_BOOST = 1.0                            # weight of today's names in the Romanian beam search (0 = off)
 _OUT = sys.stdout
 
@@ -301,12 +302,17 @@ def to_db(x: float) -> float:
 class LevelMeter:
     """Input level for the sound meter: rms and peak over each 1/hz window, sent as `level`
     events from the capture side, so the meter keeps moving while a recognition call runs.
-    `speech` is the voice detector's verdict, set by the processing loop (`voice`)."""
+    `speech` is the voice detector's verdict, set by the processing loop (`voice`).
+    `clip`: a sample reached full scale in the window, either in the raw input (clipped before
+    the app: only the mixer send can fix it) or after the input gain (the operator's fader).
+    The automatic gain's limiter holds peaks at -1 dBFS; such a peak is not a clip (2026-12-20
+    morning: 675 limiter peaks lit "Clipping" for 23 of 177 min when the meter judged by -1)."""
 
     def __init__(self, hz: float = 10.0):
         self.every = 1.0 / min(20.0, max(5.0, hz))
         self._lock = threading.Lock()
         self._sq, self._n, self._peak, self._t = 0.0, 0, 0.0, None
+        self._clip = False
         self._voiced = self._last = False
         self.gain_db, self.auto = 0.0, False       # set by SourceCtl: the knob follows the AGC
 
@@ -314,9 +320,11 @@ class LevelMeter:
         self._last = on
         self._voiced |= on
 
-    def feed(self, fr: np.ndarray, now: float | None = None) -> None:
+    def feed(self, fr: np.ndarray, now: float | None = None, raw: np.ndarray | None = None) -> None:
+        """fr: the frame as heard (after the input gain); raw: the same frame before it."""
         now = time.time() if now is None else now
         x = np.asarray(fr, dtype=np.float32)
+        raw_pk = float(np.abs(raw).max()) if raw is not None and len(raw) else 0.0
         ev = None
         with self._lock:
             if self._t is None:
@@ -324,11 +332,13 @@ class LevelMeter:
             self._sq += float(np.dot(x, x))
             self._n += len(x)
             self._peak = max(self._peak, float(np.abs(x).max()) if len(x) else 0.0)
+            self._clip |= max(raw_pk, self._peak) >= CLIP_FS
             if now - self._t >= self.every:
                 rms = (self._sq / self._n) ** 0.5 if self._n else 0.0
                 ev = {"rms_db": to_db(rms), "peak_db": to_db(self._peak), "speech": self._voiced or self._last,
-                      "gain_db": round(self.gain_db, 1), "auto": self.auto, "t": round(now, 3)}
+                      "clip": self._clip, "gain_db": round(self.gain_db, 1), "auto": self.auto, "t": round(now, 3)}
                 self._sq, self._n, self._peak, self._t, self._voiced = 0.0, 0, 0.0, now, False
+                self._clip = False
         if ev:
             emit({"type": "level", **ev})
 
@@ -538,12 +548,12 @@ def file_source(path: str, realtime: bool, q: queue.Queue, stop: threading.Event
             d = due - time.time()
             if d > 0:
                 time.sleep(d)
-        fr = x[i:i + FRAME]
+        fr = raw = x[i:i + FRAME]
         ts = bench[1] + (i + FRAME) / SR if bench else time.time()
         if ctl is not None:
             fr = ctl.amp(fr, ts)
         if meter is not None:
-            meter.feed(fr, ts if bench else None)      # bench: level times on the recording's clock
+            meter.feed(fr, ts if bench else None, raw)      # bench: level times on the recording's clock
         q.put((ts, fr))
     q.put(None)
 
@@ -596,11 +606,11 @@ def mic_source(device, q: queue.Queue, stop: threading.Event, stall_s: float = 2
 
     def cb(indata, frames, t, status):
         last["t"] = time.time()
-        fr = indata[:, 0].copy()
+        fr = raw = indata[:, 0].copy()
         if ctl is not None:
             fr = ctl.amp(fr, last["t"])
         if meter is not None:
-            meter.feed(fr, last["t"])
+            meter.feed(fr, last["t"], raw)
         q.put((last["t"], fr))
 
     def pick(d):

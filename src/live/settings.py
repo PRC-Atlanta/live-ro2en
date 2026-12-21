@@ -83,6 +83,8 @@ FIELDS: dict[str, dict] = {
     "live.hold_slow_s":        {"group": "advanced", "type": "num", "min": 0, "max": 10, "apply": "now"},
     "live.overlap_trim":       {"group": "advanced", "type": "bool", "apply": "now"},
     "live.song_detect":        {"group": "advanced", "type": "bool", "apply": "now", "default": False},
+    "live.caption_view":       {"group": "advanced", "type": "enum", "choices": ["heard", "screen", "both"], "apply": "now",
+                                "default": "screen"},     # the Live screen's captions tab, the same in every window
     "live.song_symbol":        {"group": "advanced", "type": "enum", "choices": ["♪", ""], "apply": "now", "default": "♪"},
     "live.sentence_pause_s":   {"group": "advanced", "type": "num", "min": 0, "max": 3, "apply": "now"},
     "live.translate_sentences": {"group": "advanced", "type": "bool", "apply": "now", "default": True},

@@ -145,10 +145,23 @@ export function render(el, store) {
   });
   gain.setAuto(gainAuto);
 
-  let view = "screen";
+  // the captions tab is the app's setting (live.caption_view), so the app's window and Live Remote show
+  // the same one; an older app without it: this window's own choice, as before
+  let view = "screen", viewWant = null;
   try { view = localStorage.getItem("lt.view") || "screen"; } catch { /* private mode */ }
   if (!VIEWS.includes(view)) view = "screen";
-  const setView = v => { view = v; try { localStorage.setItem("lt.view", v); } catch { /* ignore */ } paint(); };
+  const viewNow = () => {
+    if (viewWant !== null && viewWant === s.caption_view) viewWant = null;    // the setting has landed
+    return viewWant ?? (VIEWS.includes(s.caption_view) ? s.caption_view : view);
+  };
+  const setView = async v => {
+    try { localStorage.setItem("lt.view", v); } catch { /* ignore */ }
+    view = v;
+    if (s.caption_view === undefined) return paint();   // an older app: this window only
+    viewWant = v; paint();
+    const r = await settingsCall("PUT", "settings", { values: { "live.caption_view": v } });
+    if (!r.ok) { viewWant = null; paint(); }
+  };
   f.panel.querySelectorAll(".mtab").forEach(t => { t.onclick = () => setView(t.dataset.view); });
 
   const setMode = knob(q("[data-k-mode]"), {
@@ -288,7 +301,6 @@ export function render(el, store) {
         && s.ai && !s.ai.available) {
       toast(S.engine.noKey, "info", 4000); say(S.engine.noKey); return;
     }
-    if ((intent === "summaries" || String(intent).startsWith("summaries_") || intent === "music") && REMOTE) return;
     if (intent === "summaries" && summSel() === "local" && s.ai && !s.ai.available) intent = "summaries_off";  // S skips AI
     if (intent === "summaries_ai" && s.ai && !s.ai.available) {
       toast(S.engine.noKey, "info", 4000); say(S.engine.noKey); return;
@@ -302,8 +314,7 @@ export function render(el, store) {
       if (r.ok) say(on ? S.music.on : S.music.off);
       return;
     }
-    if (intent === "view") return setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
-    if (intent === "voice" && REMOTE) return;            // Live Remote may not change it (the knob is hidden there)
+    if (intent === "view") return setView(VIEWS[(VIEWS.indexOf(viewNow()) + 1) % VIEWS.length]);
     if (intent === "voice") {                            // the Live Voice knob (L)
       const on = !(voiceWant ?? voiceOn());
       voiceWant = on; setVoice(on ? "on" : "off");
@@ -348,7 +359,10 @@ export function render(el, store) {
     const call = callFor(intent, s);
     if (call) return post(call);
     const route = routeFor(intent);
-    if (route) { if (!REMOTE) location.hash = route; return; }   // Live Remote shows the Live screen only
+    if (route) {                                         // Live Remote shows the Live screen only
+      if (REMOTE) toast(S.toast.onCaptionsMac, "info"); else location.hash = route;
+      return;
+    }
     return post([intent, {}]);                           // a backend-named action we don't know yet
   }
 
@@ -460,7 +474,7 @@ export function render(el, store) {
     const dstLang = srcLang === "en" ? "ro" : "en";
     q("[data-heardhead]").textContent = S.heardHead(S.lang[srcLang]);
     q("[data-screenhead]").textContent = S.screenHead(S.lang[dstLang]);
-    const hv = heardLines(s, view === "heard" ? 4 : 2);
+    const hv = heardLines(s, viewNow() === "heard" ? 4 : 2);
     setHTML(q("[data-heard]"), hv.length
       ? hv.map((t, i) => `<div class="${i < hv.length - 1 ? "old" : ""}">${esc(t)}</div>`).join("")
       : `<div class="empty">${S.nothingYet.heard}</div>`);
@@ -473,8 +487,9 @@ export function render(el, store) {
       scr.replaceChildren(txt);
       scr.classList.toggle("empty", !screenText);
     }
-    q("[data-views]").dataset.view = view;
-    f.panel.querySelectorAll(".mtab").forEach(t => t.setAttribute("aria-selected", t.dataset.view === view));
+    const shown = viewNow();
+    q("[data-views]").dataset.view = shown;
+    f.panel.querySelectorAll(".mtab").forEach(t => t.setAttribute("aria-selected", t.dataset.view === shown));
     const hist = (s.lines || []).slice(-10).reverse();
     setHTML(q("[data-history]"), hist.length
       ? hist.map(l => `<li><span class="src">${esc(l.src)}</span><span class="dst${l.dst ? "" : " none"}">${l.dst ? esc(l.dst) : S.notShown}</span></li>`).join("")
@@ -519,9 +534,7 @@ export function render(el, store) {
       bn.dataset.severity = b.severity; bn.dataset.code = b.code;
       if (bn.firstChild.textContent !== b.msg) bn.firstChild.textContent = b.msg;
       bn.lastChild.textContent = b.action.label;
-      bn.lastChild.hidden = REMOTE && !!routeFor(b.action.id);   // opens another screen: not in Live Remote
     } else { delete bn.dataset.code; }
-    if (ps) strip.querySelector("button").hidden = REMOTE && !!routeFor(ps.action.id);
 
     const resumedW = !resumedSeen && (s.warnings || []).find(w => String(w).startsWith(RESUMED));
     if (resumedW) {

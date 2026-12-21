@@ -146,13 +146,15 @@ def test_sound_meter_verdict_for_each_simulated_input():
       console.log(JSON.stringify({
         good: run(talk(-22)), quiet: run(talk(-46)), loud: run(talk(-8)),
         clip: run(i => ({ ...talk(-6)(i), peak_db: 0 })),
+        clip_flag: run(i => ({ ...talk(-6)(i), peak_db: 0, clip: true })),
+        limiter: run(i => ({ ...talk(-22)(i), peak_db: -1, clip: false })),   // held at -1 dBFS: no clip
         none: run(() => ({ rms_db: null, peak_db: null, speech: false, ok: true })),
         music: run(i => ({ rms_db: -20 + 3 * Math.sin(i / 2), peak_db: -12, speech: false, ok: true })),
         lost: run(() => ({ rms_db: -20, peak_db: -12, speech: true, ok: false })),
         no_engine: run(() => ({ rms_db: null, peak_db: null, speech: false, ok: true, engine: false })),
       }));""")
-    assert res == {"good": "good", "quiet": "quiet", "loud": "loud", "clip": "clip", "none": "none",
-                   "music": "music", "lost": "none", "no_engine": "idle"}
+    assert res == {"good": "good", "quiet": "quiet", "loud": "loud", "clip": "clip", "clip_flag": "clip",
+                   "limiter": "good", "none": "none", "music": "music", "lost": "none", "no_engine": "idle"}
     res = _node("""
       import { pillsFor } from "./components/status.js";
       console.log(JSON.stringify(pillsFor({ phase: "needs_setup", audio: { rms_db: null, ok: true, engine: false } }, "none").sound));""")

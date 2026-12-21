@@ -236,7 +236,8 @@ def monitor(every: float = 60.0) -> None:
                 say(f"PHASE {last_phase} -> {phase} ({s.get('status')})")
             last_phase = phase
         a = s.get("audio") or {}
-        clip_n = clip_n + 1 if (a.get("peak_db") or -120) >= -1 else 0
+        clipped = a["clip"] if isinstance(a.get("clip"), bool) else (a.get("peak_db") or -120) >= -1   # older app: by peak
+        clip_n = clip_n + 1 if clipped else 0
         if clip_n == 5:                                     # ~10 s of peaks at full scale
             say(f"ALERT clipping: peak {a.get('peak_db')} dB, level {a.get('rms_db')} dB, gain {a.get('gain_db')} dB")
         pace = s.get("pace") or {}

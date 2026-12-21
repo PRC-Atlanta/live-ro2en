@@ -105,7 +105,7 @@
 
     "phase":          {"type": "@phase", "built": true, "owner": "S1"},
     "progress":       {"type": {"object": {"label": "str", "pct": "num"}}, "nullable": true, "built": true, "owner": "S1"},
-    "audio":          {"type": {"object": {"device": "str|null", "rms_db": "num|null", "peak_db": "num|null", "speech": "bool",
+    "audio":          {"type": {"object": {"device": "str|null", "rms_db": "num|null", "peak_db": "num|null", "speech": "bool", "clip": "bool",
                                            "last_voice_s": "num|null", "ok": "bool", "engine": "bool", "gain_db": "num",
                                            "gain_auto": "bool"}}, "built": true, "owner": "S1"},
     "pp":             {"type": {"object": {"connected": "bool", "since": "num|null", "last_ms": "num|null",
@@ -121,6 +121,7 @@
     "held":           {"type": "bool", "built": true, "owner": "S2"},
     "song":           {"type": "bool", "built": true, "owner": "S2"},
     "song_auto":      {"type": "bool", "built": true, "owner": "S2"},
+    "caption_view":   {"type": {"enum": ["heard", "screen", "both"]}, "built": true, "owner": "S2", "about": "the Live screen's captions tab (live.caption_view): the same in the app and in Live Remote"},
     "song_detect":    {"type": "bool", "built": true, "owner": "S2", "about": "the Music knob: live.song_detect (Song on and off by itself when singing is heard)"},
     "problem":        {"type": {"object": {"code": "@problem_code", "severity": {"enum": ["info", "warn", "error"]},
                                            "action": {"object": {"id": "str", "label": "str"}}}},

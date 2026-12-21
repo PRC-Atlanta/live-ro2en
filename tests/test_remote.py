@@ -371,7 +371,7 @@ def test_full_view_takes_its_own_origin_and_refuses_others(full):
 def test_full_view_does_only_what_the_live_screen_does(full):
     live, client = full
     own = {"Origin": BASE}
-    for method, path in [("POST", "/api/shutdown"), ("POST", "/api/unload"), ("POST", "/api/rehearsal"),
+    for method, path in [("POST", "/api/shutdown"), ("POST", "/api/unload"),
                          ("GET", "/api/settings"), ("POST", "/api/import_config"), ("POST", "/api/remote/pin"),
                          ("PUT", "/api/keywords"), ("PUT", "/api/blocklist"), ("GET", "/api/setup"), ("POST", "/api/export")]:
         r = client.request(method, "/remote/app" + path, json={}, headers=own)
@@ -380,11 +380,16 @@ def test_full_view_does_only_what_the_live_screen_does(full):
     assert client.post("/remote/app/api/blank", json={}, headers=own).status_code == 200
 
 
-def test_full_view_settings_are_the_gain_and_propresenter_switch_only(full):
+def test_full_view_settings_are_the_live_screens_own_only(full):
     live, client = full
     own = {"Origin": BASE}
     r = client.put("/remote/app/api/settings", json={"values": {"live.input_gain_db": 6}}, headers=own)
     assert r.status_code == 200 and live.cfg["live"]["input_gain_db"] == 6
+    # 2026-12-21: the Live screen exactly as on the captions Mac: Music, Live Voice and the captions tab too
+    r = client.put("/remote/app/api/settings", json={"values": {"live.song_detect": True, "live.caption_view": "both"}},
+                   headers=own)
+    assert r.status_code == 200 and live.cfg["live"]["song_detect"] is True and live.cfg["live"]["caption_view"] == "both"
+    assert live.state()["caption_view"] == "both"
     for values in ({"live.profile": "quality"}, {"live.input_gain_db": 3, "display.remote": False}, {}, None):
         r = client.put("/remote/app/api/settings", json={"values": values}, headers=own)
         assert r.status_code == 403, values

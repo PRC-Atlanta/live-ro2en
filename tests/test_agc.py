@@ -134,6 +134,28 @@ def test_the_level_events_carry_the_chosen_gain(monkeypatch):
     assert out[-1]["auto"] is True and out[-1]["gain_db"] == round(ctl.gain_db, 1) > 0
 
 
+
+def test_the_clip_flag_marks_full_scale_not_the_limiters_ceiling(monkeypatch):
+    # 2026-12-20: the limiter held peaks at -1 dBFS, the meter called -1 a clip, and "Clipping:
+    # lower the gain" showed for 23 of 177 min. Now only a sample at full scale counts.
+    out = []
+    monkeypatch.setattr(engmod, "emit", out.append)
+
+    def window(raw, ctl):
+        meter = engmod.LevelMeter(10)
+        meter.feed(ctl.amp(raw, 1.0), now=100.0, raw=raw)
+        meter.feed(ctl.amp(tone(-40), 1.1), now=100.2, raw=tone(-40))
+        return out[-1]
+
+    ctl = auto_ctl(gain_db=10)
+    ev = window(tone(-4), ctl)                                   # +10 dB would peak at +6: the limiter cuts it
+    assert ev["peak_db"] == -1.0 and ev["clip"] is False         # held at the ceiling: no clip
+    ev = window(tone(0), auto_ctl())                             # full scale before the app: a real clip
+    assert ev["clip"] is True
+    manual = engmod.SourceCtl(gain_db=12)                        # the fader overdrives a -6 dBFS input
+    assert window(tone(-6), manual)["clip"] is True
+    assert window(tone(-20), engmod.SourceCtl())["clip"] is False
+
 def test_the_capture_and_loop_threads_hand_off_safely():
     ctl = auto_ctl(gain_db=10)
     stamps = queue.Queue()

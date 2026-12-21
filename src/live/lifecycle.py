@@ -1113,6 +1113,7 @@ class LifecycleMixin:
             dev = self.lc["input_device"]
         return {"device": dev, "rms_db": lv.get("rms_db"), "peak_db": lv.get("peak_db"),
                 "speech": bool(lv.get("speech")),
+                "clip": bool(lv.get("clip")),          # full scale reached: raw input or after the gain
                 "last_voice_s": round(now - self._last_voice_t, 1) if self._last_voice_t else None,
                 "ok": not alive or (self._audio_kind is None and self.audio_fault is None),   # no known fault
                 "engine": alive,                        # false: nothing listens, so no level is no news

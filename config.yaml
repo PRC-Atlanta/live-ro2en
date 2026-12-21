@@ -63,6 +63,7 @@ live:
   hold_max_s: 10.0            # ...and merged up to this span (max_chunk_s caps the short-fragment hold)
   overlap_trim: true          # drop the start of an English chunk that repeats the end of the one before
   song_detect: false          # hold captions by themselves while a song is sung (loud, steady, slow, repeated lines)
+  caption_view: screen        # the Live screen's captions tab (heard / screen / both), shared by Live Remote
   song_symbol: "♪"            # what the big screen shows during a song ("" = nothing)
   sentence_pause_s: 1.0       # a chunk's final period is shown only if the next one starts after this long a pause
   translate_sentences: true   # translate whole sentences, not the pieces between pauses (sentences.py; Romanian and English speakers)
