@@ -6802,6 +6802,7 @@ hainealbe
 hainei
 hainele
 hainelor
+haiti
 halah
 halchedon
 haldeei
@@ -8586,6 +8587,7 @@ innoptase
 innozi
 innumele
 inoate
+inoim
 inorice
 inot
 inota
@@ -12197,6 +12199,7 @@ nevoiasului
 nevoie
 nevoile
 nevoilor
+nevoim
 nevoit
 nevoiti
 nevrand
@@ -14577,6 +14580,7 @@ proslavi
 proslavit
 proslaviti
 prost
+prosternem
 prosteste
 prosti
 prostia

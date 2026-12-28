@@ -22,6 +22,7 @@ import names as namelist
 import overlap
 import paths
 import phrase_repair
+import second
 import scripture
 import sentences
 import song
@@ -1501,6 +1502,10 @@ class PipelineMixin:
         phrase when the words around them say so (idea 28, phrase_repair.py); logged as `phrases_fixed`."""
         if lang != "ro" or not self.lc.get("phrase_repair", True):
             return text
+        if self.lc.get("second_word", True):
+            text, swapped = second.swap(text, alt, gate.lexicon(), self._gate_names())
+            if swapped:
+                info["second_word"] = [list(f) for f in swapped]
         text, fixed = phrase_repair.repair(text, gate.lexicon()["ro"], getattr(self, "_prev_piece_src", ""), alt)
         if fixed:
             info["phrases_fixed"] = [list(f) for f in fixed]

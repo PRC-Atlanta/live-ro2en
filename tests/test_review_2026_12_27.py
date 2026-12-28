@@ -396,3 +396,50 @@ def test_all_hail_is_not_hailstones():                                       # i
     assert en_ro.after("Let me do voices on all hail.", "Lasă-mă să fac vocile pe toată grindina.") == \
         "Lasă-mă să fac vocile pe slavă."
     assert en_ro.after("There was hail.", "A fost grindină.") == "A fost grindină."
+
+
+# --- the second recogniser's word (idea 44) ---------------------------------------------------------------------
+_WORDS = {"capului", "inimile", "rânduite", "bunicii", "situația", "curând", "oricei"}
+
+
+def _spelled(words):
+    return {w: w.lower() in _WORDS for w in words}
+
+
+@pytest.mark.parametrize("ro, multi, want", [
+    ("perii taului, cum spune Eclesiastul", "perii, capului, cum spune Eclesiastul", "perii capului, cum spune Eclesiastul"),
+    ("să păstrăm minimile deschise", "să păstrăm inimile deschise", "să păstrăm inimile deschise"),
+    ("vom fi în situația aceasta", "vom fi în stația aceasta", "vom fi în situația aceasta"),          # a word already
+    ("a venit cu Varuna la noi", "a venit cu inimile la noi", "a venit cu Varuna la noi"),              # a name
+    ("să păstrăm minimile deschise", "we keep the inimile open today", "să păstrăm minimile deschise"),  # not Romanian
+])
+def test_a_non_word_gives_way_to_the_other_recogniser(ro, multi, want):
+    import gate
+    import second
+    assert second.swap(ro, multi, gate.lexicon(), spelled=_spelled)[0] == want
+
+
+def test_without_the_spelling_checker_nothing_changes():
+    import gate
+    import second
+    ro = "să păstrăm minimile deschise"
+    assert second.swap(ro, "să păstrăm inimile deschise", gate.lexicon(), spelled=lambda w: None) == (ro, [])
+
+
+def test_the_spelling_checker_itself():
+    import spelling
+    got = spelling.romanian(["cablul", "buite"])
+    if got is None:
+        pytest.skip("no Romanian spelling checker on this machine")
+    assert got == {"cablul": True, "buite": False}
+
+
+@pytest.mark.parametrize("ro, multi, want", [
+    ("de oameni de ăștia are nevoie de Dumnezeu", "De oameni dești are nevoie Dumnezeu.", "de oameni de ăștia are nevoie Dumnezeu"),
+    ("omul are nevoie de Dumnezeu", "omul are nevoie Dumnezeu", "omul are nevoie de Dumnezeu"),
+    ("Dumnezeu să te binecuvinteze, Mihail să ne binecuvinteze pe noi toți", "",
+     "Dumnezeu să te binecuvinteze, Mihail, și să ne binecuvinteze pe noi toți"),
+])
+def test_who_needs_whom(ro, multi, want):
+    import phrase_repair
+    assert phrase_repair.repair(ro, set(), "", multi)[0] == want

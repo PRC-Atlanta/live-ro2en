@@ -207,6 +207,11 @@ _RULES = [
     (re.compile(r"\b([Dd]uh(?:ul)?)\s+de\s+hârtie\b"), r"\1 de cârtire", None),
     # «căci un Mântuitor ni s-a dat» (Is 9:6): "was not given"
     (re.compile(r"\b(Mântuitor|Fiu|Copil|Prunc)\s+nu\s+s-a\s+dat\b", re.I), r"\1 ni s-a dat", None),
+    # idea 44: «de oameni de ăștia are nevoie [de] Dumnezeu» → "people like these need God"
+    (re.compile(r"\b([Dd]e\s+(?:oameni|bărbați|femei|tineri)\b[^.!?]{0,40}\bare\s+nevoie)\s+de(?=\s+(?:Dumnezeu|Domnul)\b)"), r"\1", "_god_needs"),
+    # «Dumnezeu să te binecuvinteze, [fratele] X, [și] să ne…» → "may X bless us all"
+    (re.compile(r"(\b(?:Dumnezeu|Domnul)\s+să\s+(?:te|vă)\s+binecuvinteze,\s+(?:(?:frate(?:le)?|soră|sora)\s+)?[A-ZĂÂÎȘȚ][a-zăâîșț]+),?\s+(?=să\s+ne\s+binecuvinteze\b)"),
+     r"\1, și ", None),
 ]
 
 
@@ -221,6 +226,8 @@ def repair(text: str, known: set[str] = frozenset(), prev: str = "", alt: str = 
         if need == "god" and not _GOD_CONTEXT.search(around):
             continue
         if need == "_no_in" and (not re.search(r"\bnumele\b", alt, re.I) or re.search(r"\b[îi]n\s+numele\b", alt, re.I)):
+            continue
+        if need == "_god_needs" and not re.search(r"\bnevoie\s+(?:Dumnezeu|Domnul)\b", alt, re.I):
             continue
         if need == "_milk" and not re.search(r"\blapte\b|\bhrană\b", around, re.I):
             continue
