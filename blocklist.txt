@@ -3,7 +3,7 @@
 # Names & Spellings (Words to hide).
 #
 # Left out on purpose, because sermons and Bible readings use them: hell, damn, damnation, ass,
-# bastard, whore, harlot, piss, cock (the rooster), drac, dracul, curvă, curvie, curvar, rahat.
+# bastard, whore, harlot, piss, cock (the rooster), drac, dracul (only «dracului» is hidden: a curse, 2026-12-22), curvă, curvie, curvar, rahat.
 # Keep it that way: a *** in the middle of a verse is worse than a word nobody expected.
 
 # English
@@ -49,6 +49,7 @@ bulangiu
 cacat
 coaie
 coaiele
+dracului
 fut
 fute
 futu

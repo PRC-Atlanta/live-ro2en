@@ -352,7 +352,7 @@ def test_emanuel_is_christ_and_the_prophet_of_the_book():
     ("să-i votez cu Duhul Sfânt", "", "să-i botez cu Duhul Sfânt"),
     ("eu votez cu el", "", "eu votez cu el"),
     ("din locașul Suceava Sfânt", "", "din locașul Său cel Sfânt"),
-    ("un Mântuitor nu s-a dat", "", "un Mântuitor ni s-a dat"),
+    ("un Mântuitor nu s-a dat", "", "un Mântuitor ni s-a dat"), ("căci un mântuitor nu s-a dat", "", "căci un mântuitor ni s-a dat"),
 ])
 def test_phrases_misheard_at_christmas(heard, alt, right):
     import phrase_repair
@@ -389,3 +389,10 @@ def test_the_english_is_shown_as_said(tmp_path):
     d = [json.loads(x) for x in open(live.log_path)][-1]
     assert d["translation"].rstrip(".") == "How, Jesus Christ lives in our heart" and d["lang"] == "ro"
     assert d["english_inside"].startswith("Au Iisus")
+
+
+def test_all_hail_is_not_hailstones():                                       # idea 18, the rehearsal of 12-22
+    import en_ro
+    assert en_ro.after("Let me do voices on all hail.", "Lasă-mă să fac vocile pe toată grindina.") == \
+        "Lasă-mă să fac vocile pe slavă."
+    assert en_ro.after("There was hail.", "A fost grindină.") == "A fost grindină."

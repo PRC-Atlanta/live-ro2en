@@ -206,7 +206,7 @@ _RULES = [
     (re.compile(r"\b(un)\s+duc\s+de\s+(?=[a-zăâîșț]+(?:re|ie|tate|ință|eală|ire)\b)", re.I), r"\1 duh de ", None),
     (re.compile(r"\b([Dd]uh(?:ul)?)\s+de\s+hârtie\b"), r"\1 de cârtire", None),
     # «căci un Mântuitor ni s-a dat» (Is 9:6): "was not given"
-    (re.compile(r"\b(Mântuitor|Fiu|Copil|Prunc)\s+nu\s+s-a\s+dat\b"), r"\1 ni s-a dat", None),
+    (re.compile(r"\b(Mântuitor|Fiu|Copil|Prunc)\s+nu\s+s-a\s+dat\b", re.I), r"\1 ni s-a dat", None),
 ]
 
 
