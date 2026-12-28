@@ -138,7 +138,17 @@ CHURCH_PHRASES = ["slăvit să fie Domnul", "slăviți să fie", "lăudat să fi
                   # («Atalia» fixed «Natalia a devenit împărăteasă» and was left out, the name Natalia is common:
                   # phrase_repair.py; «stânca mea», «Psalmi», «îmbelșugat» fixed nothing)
                   "mânia lui Dumnezeu", "o mânie viitoare", "o mânie veșnică", "o mânie prezentă", "iesle",
-                  "dincolo de iesle", "bunicii", "un duh de", "cârtire", "belșug", "belșugul", "să-i botezi", "un imn"]
+                  "dincolo de iesle", "bunicii", "un duh de", "cârtire", "belșug", "belșugul", "să-i botezi", "un imn",
+                  # 2026-12-13 evening (ideas 2, 28): «să I se închine» heard «să-i închis» → "to shut it in", «în
+                  # chin» «închin» → "bows in the fire", «pribegească» «privescă», «în versetul» «Universetul»,
+                  # «în nor și în mare» «în N», «conjunctură» «cojocură» → "a game", «îndurare» «durere» →
+                  # "sorrow", «biserica primară» «Briana» (lower case: a capital one made every «biserica»
+                  # «Biserica»); the church's own events said in English inside Romanian announcements
+                  # («s-a descus Play» → "a discussion"). «Numeri» left out: it put an «în» into nelu-suciu
+                  # («din diferite zone în.», WER 2.82 → 2.91 %); `phrase_repair` mends «nu merg capitolul».
+                  "să I se închine", "în chin", "pribegească", "în versetul", "în nor și în mare",
+                  "conjunctură", "îndurare", "biserica primară",
+                  "Fellowship Dinner", "PRC Brass Band", "Christmas Play"]
                   # "Satu Mare" was boosted 12-01 to 12-10: it pulled «Fiul Său» to «Fiul Satu» (4 times);
                   # the town is in glossary.csv
 # only in December: the wise men, heard «mai», «mări», «mașii» (idea 9)
