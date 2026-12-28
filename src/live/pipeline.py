@@ -1777,6 +1777,15 @@ class PipelineMixin:
                     if got is not None:
                         src_info.setdefault("verse_dropped", []).append(out[j][len(got[0]):].strip())
                         out[j], out[i] = got
+                        continue
+                    kept = translate.said_again(out[j], out[i])     # idea 3 (2026-12-27)
+                    if kept != out[j].rstrip():
+                        src_info.setdefault("verse_dropped", []).append(out[j][len(kept):].strip())
+                        out[j] = kept
+                for i in range(len(out) - 1):
+                    if is_verse[i] and out[i] and not is_verse[i + 1] and translate.said_already(out[i + 1], out[i]):
+                        src_info.setdefault("verse_dropped", []).append(out[i + 1])
+                        out[i + 1] = ""
             translation = " ".join(o for o in out if o)
         if lang == "ro" and tgt == "en" and not verse:      # idea 40: Romanian left on the English screen
             fb = self._guard_fallback()

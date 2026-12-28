@@ -322,6 +322,38 @@ def verse_leftover(prev: str, caption: str, lead: str = "") -> tuple[str, str] |
     return head, caption
 
 
+_SAYS_THAT = re.compile(r"\b(?:says?|said|tells|told|saying|writes|spune|zice|zis|scrie)\s+(?:to\s+(?:him|her|them|us)\s+)?(?:that|că)\s+(?=\S)", re.I)
+
+
+def said_again(prev: str, caption: str) -> str:
+    """`prev` without its last clauses when they say the first words of the verse caption after it: "which
+    says thus: "Christ is" | "Jesus Christ is the same yesterday," (Heb 13:8, 2026-12-27 evening), "says that
+    all these things happened" | "Now all this has happened" (Mt 1:22), «iată, eu sunt cu tine» | «Și iată că
+    Eu sunt cu voi» (Mt 28:20). Half of a clause's words or more are in the caption's first words."""
+    keep = prev.rstrip()
+    while keep:
+        cuts = [m.end() for m in _TAIL_BREAK.finditer(keep)] + [m.end() for m in _SAYS_THAT.finditer(keep)]
+        k = max(cuts, default=0)
+        tail = keep[k:]
+        words = _g4(tail)
+        start = " ".join(caption.split()[:len(tail.split()) + 4])
+        every, begun = _wordlist(tail), set(_wordlist(start))
+        same = sum(w in begun for w in every)            # the little words too: «eu sunt cu tine»
+        if not every or len(every) > 8 or not (words and len(words & _g4(start)) >= 0.5 * len(words)
+                                               or same >= 0.6 * len(every) > 1 or
+                                               same >= 0.5 * len(every) and words & _g4(start)):
+            break
+        keep = keep[:k].rstrip()
+    return keep
+
+
+def said_already(after: str, caption: str) -> bool:
+    """The words after a verse caption are its last words again: "…of many hearts may be revealed.” | "of the
+    heart." (Luke 2:35), «…cu mulțumiri. | către Dumnezeu.» (Phil 4:6)."""
+    words = _g4(after)
+    return bool(words) and len(after.split()) <= 4 and words <= _g4(" ".join(caption.split()[-14:]))
+
+
 def _wordlist(text: str) -> list[str]:
     return [fold_diacritics(fix_cedilla(w.lower())) for w in re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text)]
 

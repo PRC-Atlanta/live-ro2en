@@ -195,3 +195,65 @@ def test_a_flagged_english_line_is_translated_again_by_the_llm():
     out, info = guards.check(nllb, "He did not come.", "El a venit.", "en", "ro", fallback=llm)
     assert out == "El nu a venit." and info["guard"]["kept"] == "fallback" and llm.context == ["kept"]
     assert guards.check(nllb, "He did not come.", "El a venit.", "en", "ro")[0] == "El a venit."
+
+
+# --- verses (idea 3) --------------------------------------------------------------------------------------
+@pytest.mark.parametrize("prev, caption, kept", [
+    ('which says thus: "Christ is', "Jesus Christ is the same yesterday,", "which says thus:"),
+    ("says that all these things happened", "Now all this has happened that it might be fulfilled", "says that"),
+    ("through the prophet, saying, Behold!", "“Behold, the virgin shall be with child,", "through the prophet, saying,"),
+    ("Isus spune, iată, eu sunt cu tine", "Și iată că Eu sunt cu voi în toate zilele,", "Isus spune,"),
+    ("he did not live a life", "This man was righteous", "he did not live a life"),
+    ("And the Lord loved us, dear brothers", "But God commends his own love", "And the Lord loved us, dear brothers"),
+])
+def test_the_verse_is_not_said_twice(prev, caption, kept):
+    import translate
+    assert translate.said_again(prev, caption) == kept
+
+
+def test_the_verses_last_words_are_not_said_again_after_it():
+    import translate
+    assert translate.said_already("of the heart.", "that the thoughts of many hearts may be revealed.”")
+    assert not translate.said_already("blessed be the Lord.", "which is in Christ Jesus our Lord.")
+
+
+@pytest.fixture(scope="module")
+def matcher():
+    import verses
+    m = verses.Matcher(background=False)
+    if m.bible is None:
+        pytest.skip("no verses file")
+    return m
+
+
+_LUKE = ("Acum slobozește în pace pe robul Tău, Stăpâne, după cuvântul Tău.",
+         "Căci au văzut ochii mei mântuirea Ta, pe care ai pregătit-o să fie înaintea tuturor popoarelor,")
+
+
+def test_a_passage_read_earlier_is_found_again_in_the_sermon(matcher):
+    matcher.reset()
+    for t in _LUKE + ("Bună seara, dragii mei, ce frumos este să cântăm împreună în seara aceasta.",) * 35:
+        matcher.match(t)
+    assert matcher.match("sloboa în pace pe robul tău, stăpâni.").ref == "Luke 2:29"
+    matcher.reset()
+    loose = "Then Herod, when he had secretly called the wise men, determined from them what time the star appeared."
+    ez = matcher.bible.index
+    for passages, ref in (([], None), ([[ez[(40, 2, 1)], ez[(40, 2, 6)]]], "Matthew 2:7")):   # the chapter being read
+        matcher.reset()
+        matcher.lang, matcher.passages = "en", passages
+        assert getattr(matcher.match(loose, "en", "ro"), "ref", None) == ref
+    matcher.reset()
+    matcher.lang = "ro"
+    matcher.passages = [[matcher.bible.index[(62, 4, 7)], matcher.bible.index[(62, 4, 16)]]]
+    assert matcher.match("dragostea lui Dumnezeu,") is None                      # three words of 1 John 4
+
+
+def test_the_verse_number_read_out_is_not_a_word_of_the_verse(matcher):
+    import types
+    import scripture
+    john = next(b for b in scripture.BOOKS if b.en == "John")
+    ref = types.SimpleNamespace(book=john, chapter=11, verse=21, verse_end=None)
+    matcher.reset()
+    m = matcher.match("23-2 Isus i-a zis: Ftele tău, va învia!", ref=ref)
+    assert m.ref == "John 11:23" and "Your brother will rise again" in m.caption
+    assert matcher._verse_number("40 de ani au umblat", ref) == "40 de ani au umblat"
