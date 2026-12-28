@@ -226,7 +226,7 @@ def test_pp_problem_ranks_below_the_others(tmp_path, monkeypatch):
     live._preflight = {"checks": [{"id": "disk", "ok": False, "code": "disk_full"}]}
     assert p() == "disk_full"
     live._preflight = None
-    live.running, live._listening, live.behind_s = True, True, 8.0
+    live.running, live._listening, live.behind_s = True, True, 13.0
     assert p() == "captions_behind"
 
 

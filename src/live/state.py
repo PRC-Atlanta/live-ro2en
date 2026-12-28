@@ -75,9 +75,10 @@ class StateMixin:
             out.append(f"NO AUDIO: {self.audio_fault}")
         if self.stt_behind and self.running:
             out.append(f"RECOGNITION BEHIND: {self.stt_behind}; catching up in longer chunks")
-        if self.behind_s:
-            out.append(f"CAPTIONS BEHIND: last one {self.behind_s} s after the speech "
-                       f"(> {self.lc.get('lag_warn_s', 6.0)} s); the computer cannot keep up")
+        late = self._captions_late()
+        if late:
+            out.append(f"CAPTIONS BEHIND: last one {late} s after the speech "
+                       f"(> {self._lag_warn():g} s); the computer cannot keep up")
         return out
 
     def _broadcast(self):

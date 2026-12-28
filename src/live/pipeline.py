@@ -580,10 +580,25 @@ class PipelineMixin:
                             f"{str(cur.get('ro', '') if isinstance(cur, dict) else '')[:120]!r}")
         return True
 
+    def _lag_warn(self) -> float:
+        """Seconds after the speech that make a caption late (CAPTIONS BEHIND); 0 = never. A whole
+        sentence is ~7 s of speech, so sentence mode has its own, longer limit; Quickest has none:
+        there is nothing faster to switch to (idea 47)."""
+        warn = float(self.lc.get("lag_warn_s", 6.0) or 0)
+        if not warn or self.profile == "fast":
+            return 0.0
+        return float(self.lc.get("lag_warn_sentences_s", 12.0) or 0) if self._sentences_on() else warn
+
+    def _captions_late(self) -> float | None:
+        """The last caption's delay when it is late by the limit in force now: a switch to Quickest
+        or to whole sentences ends the warning at once, not at the next caption."""
+        warn = self._lag_warn()
+        return self.behind_s if warn and self.behind_s and self.behind_s > warn else None
+
     def _pipeline_state(self) -> dict:
         backlog = self._backlog()
-        warn = float(self.lc.get("lag_warn_s", 6.0) or 0)
-        delay = max(self.behind_s or 0.0, backlog["oldest_s"] or 0.0)
+        warn = self._lag_warn()
+        delay = max(self.behind_s or 0.0, backlog["oldest_s"] or 0.0) if warn else 0.0
         if warn and delay > 1.5 * warn:
             pace = "behind"
         elif (warn and delay > warn) or (self.stt_behind and self.running):
@@ -1181,7 +1196,8 @@ class PipelineMixin:
     def _catch_up(self, ev: dict, work: queue.Queue | None = None) -> tuple[dict, int]:
         """Behind (this clause already late, more waiting): merge the waiting clauses into
         one, translated in a single call, so the captions get back to the speaker instead of
-        falling further behind clause by clause. Nothing is dropped."""
+        falling further behind clause by clause. Nothing is dropped. It starts from lag_warn_s in
+        every mode (not _lag_warn): when to warn the operator does not change when to catch up."""
         warn_s = float(self.lc.get("lag_warn_s", 6.0))
         cap = int(self.lc.get("catchup_max_words", 60))
         if not warn_s or not cap or time.time() - ev["t_end"] < warn_s / 2:
@@ -2057,7 +2073,7 @@ class PipelineMixin:
                **safety, **guard, **({"verse": verse[0] if len(verse) == 1 else verse} if verse else {}),
                **({"caption_seq": cap_seq} if shown else {}),
                "time": dt.datetime.now().isoformat(timespec="milliseconds")}
-        warn_s = float(self.lc.get("lag_warn_s", 6.0))
+        warn_s = self._lag_warn()
         late = bool(warn_s) and latency > warn_s
         self.behind_s = round(latency, 1) if late else None     # clears on the next timely caption
         with self.lock:

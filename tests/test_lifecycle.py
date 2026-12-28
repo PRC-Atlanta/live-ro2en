@@ -781,7 +781,7 @@ def test_problem_codes_follow_their_signals(tmp_path):
     live.running, live._listening = True, True
     live.stt_behind = "speech recognition is 5 s behind the audio"
     assert p() == "recognition_behind"
-    live.stt_behind, live.behind_s = None, 8.2
+    live.stt_behind, live.behind_s = None, 13.2
     assert p() == "captions_behind"
     live.behind_s, live.running = None, False
     live._english_unavailable = True

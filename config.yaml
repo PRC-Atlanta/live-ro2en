@@ -101,7 +101,8 @@ live:
   context_clauses: 2          # previous commits shown to an LLM translator as context
   audio_watchdog_s: 2.0       # no frames from the input device this long -> NO AUDIO alert
   digital_silence_s: 10.0     # exact zeros this long (muted/dead interface) -> NO AUDIO alert
-  lag_warn_s: 6.0             # a caption later than this after the speech -> CAPTIONS BEHIND alert
+  lag_warn_s: 6.0             # a caption later than this after the speech -> CAPTIONS BEHIND alert (never in Quickest)
+  lag_warn_sentences_s: 12.0  # the same with translate_sentences: a whole sentence takes longer to say
   catchup_max_words: 60       # when behind, waiting clauses are merged (up to this) into one translation
   stt_backlog_s: 3.0          # audio recognised this long after capture -> RECOGNITION BEHIND alert + catch-up
   catchup_max_s: 20.0         # while catching up, pauses are bridged into calls of up to this much audio

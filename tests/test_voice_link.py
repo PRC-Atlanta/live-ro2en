@@ -170,7 +170,7 @@ def test_behind_turns_the_light_amber_and_raises_the_alert_only_in_a_service(mak
     st = live.state()
     check_state(st)
     assert st["problem"]["code"] == "voice_behind" and st["problem"]["severity"] == "info"
-    live.behind_s = 9.0                                      # captions behind is the more urgent problem
+    live.behind_s = 13.0                                     # captions behind is the more urgent problem
     assert live.state()["problem"]["code"] == "captions_behind"
 
 
