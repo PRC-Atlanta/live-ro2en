@@ -303,6 +303,8 @@ def join_verse(prev: str, caption: str) -> str:
         return f"{p} {c}".strip()
     if not _COLON_KEEP.match(c):
         c = c[:1].lower() + c[1:]
+    if re.fullmatch(r"(?:.*[.!?]\s+)?(?:and|then|but|so|for|that|because|now|\s)+", p, re.I | re.S):
+        return f"{p} {c}"                               # "And then he came in the Spirit" (Luke 2:27)
     return f"{p}: {c}"
 
 

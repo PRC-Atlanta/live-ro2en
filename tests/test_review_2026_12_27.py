@@ -475,3 +475,16 @@ def test_nica_is_a_word():
     import second
     ro = "Trezește-te nică, tu nu-ți dai seama"
     assert second.swap(ro, "Trezește-te nenică, tu nu-ți dai seama", gate.lexicon(), spelled=lambda w: {x: x == "nenică" for x in w})[0] == ro
+
+
+# --- with the 12-13 evening fixes ---------------------------------------------------------------------------------
+def test_no_colon_after_and_then():
+    import translate
+    assert translate.join_verse("And then", "He came in the Spirit") == "And then he came in the Spirit"
+    assert translate.join_verse("and he says", "God is love.") == "and he says: God is love."
+
+
+def test_madian_evening_is_tuesday():
+    import phrase_repair
+    assert phrase_repair.repair("Apoi, Madian seara, avem rugăciune", set())[0] == "Apoi, Marți seara, avem rugăciune"
+    assert "Madian" in phrase_repair.repair("a fugit în Madian, seara", set())[0]

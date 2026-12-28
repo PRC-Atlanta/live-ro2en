@@ -131,7 +131,7 @@ _RULES = [
                 r"\b(ține|rămâne)\s+în\s+viață\b(?!\s+(?:pe|prin|și\s+pe)\b)", re.I), r"\1 în veac", "god"),
     (re.compile(r"\bîn\s+viață\s+(ține)\b", re.I), r"în veac \1", "god"),
     # «Mar sera», «Marsera», «Marți sera»: Tuesday evening (the prayer meeting)
-    (re.compile(r"\bMar(?:ți|ti)?\s*,?\s*sera\b|\bMarsera\b|\bMar\s+seara\b"), "Marți seara", None),
+    (re.compile(r"\bMar(?:ți|ti)?\s*,?\s*sera\b|\bMarsera\b|\b(?:Mar|Madian)\s+seara\b"), "Marți seara", None),
     # «Mari seara» (2026-11-29 evening, 19:16 → "Tonight … prayer at 7:30"): «Mari» is no day; only before
     # «seara» / «sera» and capitalised or at a sentence start (never «mari» = big)
     (re.compile(r"(?:(?<=^)|(?<=[.!?]\s))Mari\s+(?:seara|sera)\b|\bMari\s+(?:seara|sera)\b(?=[^.!?]{0,60}\b(?:rugăciune|ora|ne\s+întâlnim))"),

@@ -1898,6 +1898,9 @@ class PipelineMixin:
                         src_info.setdefault("verse_dropped", []).append(out[j][len(kept):].strip())
                         out[j] = kept
                     kept = translate.splice_overlap(out[j], (vlogs[i].get("lead", "") + " " + out[i]).strip(), tgt)
+                    lost = out[j][len(kept):].lower().split()
+                    if any(w.strip(".,;:") not in out[i].lower() for w in lost):
+                        kept = out[j]                   # they are in the lead only, which is not shown («hope», Rom 5:5)
                     if kept != out[j]:                  # "seek | But seek first" (Mt 6:33, 2026-12-13 evening)
                         src_info.setdefault("verse_dropped", []).append(out[j][len(kept):].strip())
                         out[j] = kept
