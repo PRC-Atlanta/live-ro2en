@@ -357,3 +357,35 @@ def test_emanuel_is_christ_and_the_prophet_of_the_book():
 def test_phrases_misheard_at_christmas(heard, alt, right):
     import phrase_repair
     assert phrase_repair.repair(heard, alt=alt)[0] == right
+
+
+# --- English among the Romanian (idea 12) ---------------------------------------------------------------------
+@pytest.mark.parametrize("ro, multi, inside", [
+    ("Au Iisus Christ, Lives din Aur Har.", "How Jesus Christ lives in our heart.", True),
+    ("un merit Hristos, și apoi Happy Halds.", "Merry Christmas and Happy Holidays.", True),
+    ("Domnul Isus trăiește în inima noastră.", "How Jesus Christ lives in our heart.", False),   # good Romanian
+    ("Au Iisus Christ, Lives din Aur Har.", "How kut coborila lives in our heart.", False),    # no clean English
+    ("", "How Jesus Christ lives in our heart.", False),
+])
+def test_an_english_sentence_in_a_romanian_sermon(ro, multi, inside):
+    from live.pipeline import english_inside_romanian
+    assert english_inside_romanian(ro, multi) is inside
+
+
+def test_ums_are_not_foreign_words():
+    from live.pipeline import clean_english, non_english
+    assert non_english("We had uh two uh nurses um f uh doing full-time ministry.") == 0
+    assert non_english("She shall kut the children cu tre") == 3
+    assert clean_english("Uh today I'm gonna be presenting the uh mission trip", 6)
+    assert not clean_english("uh um today f I", 3) and not clean_english("Rugashuni Russia Benefantaro shelly binary one", 4)
+
+
+def test_the_english_is_shown_as_said(tmp_path):
+    import json, sys, pathlib                                            # noqa: E401
+    sys.path.insert(0, str(pathlib.Path(__file__).parent))
+    from test_live_failures import _clause, _live
+    live = _live(tmp_path)
+    live._handle(_clause(1, ro="Au Iisus Christ, Lives din Aur Har.", multi="How, um, Jesus Christ lives in our heart."))
+    d = [json.loads(x) for x in open(live.log_path)][-1]
+    assert d["translation"].rstrip(".") == "How, Jesus Christ lives in our heart" and d["lang"] == "ro"
+    assert d["english_inside"].startswith("Au Iisus")

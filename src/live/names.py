@@ -257,7 +257,8 @@ def boosted(names: list[str], today: list[str]) -> list[str]:
 
 
 def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
-              given: set[str] = frozenset(), alt: str = "") -> tuple[str, list[tuple[str, str]]]:
+              given: set[str] = frozenset(), alt: str = "",
+              bible=frozenset()) -> tuple[str, list[tuple[str, str]]]:
     """Map the Romanian recogniser's near-misses of today's names back to the name, before
     translating: 'familia Pha' → 'familia Puha', 'Drago' → 'Dragoș', 'Parascheva' → 'Paraschiva',
     'paraschiva' → 'Paraschiva'. `known` holds folded dictionary words, which are left alone
@@ -267,7 +268,8 @@ def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
     person, only respelled (Vadim → Vadym), never turned into a different name (Ioan → Ioana),
     and a name after «fratele» / «sora» keeps its sex. `alt`: what the multilingual recogniser heard: a
     word both heard is what was said (74 of 186 repairs in the logs to 2026-12-27: «Florida», «Regal», «Ana»,
-    nearly all wrong), only respelled. Returns (text, [(heard, name)])."""
+    nearly all wrong), only respelled; the names of the passage being read (`bible`) are repaired still.
+    Returns (text, [(heard, name)])."""
     if not names or not text:
         return text, []
     single = [c for c in candidates(names) if " " not in c and (c in names or fold(c) not in known)]
@@ -310,10 +312,10 @@ def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
                   and not (loose and _ratio(ro_key(w), ro_key(c)) < LOOSE_MIN)
                   and not (f in given and ro_key(w) != ro_key(c))
                   and not (sex and fold(c) in firsts and _female(c) != (sex == "f"))]
-            if gap_ok and prev in given and not nxt_name(nxt, exact):     # a surname is never a first name / nickname
+            if gap_ok and prev in given and words[i - 1].group(0)[:1].isupper() and not nxt_name(nxt, exact):     # a surname is never a first name / nickname
                 ok = [c for c in ok if fold(c) not in firsts]
             if f in both:
-                ok = [c for c in ok if ro_key(w) == ro_key(c) or w[:1].isupper() and _ratio(ro_key(w), ro_key(c)) >= 0.9]
+                ok = [c for c in ok if c in bible or ro_key(w) == ro_key(c) or w[:1].isupper() and _ratio(ro_key(w), ro_key(c)) >= 0.9]
             if ok:
                 hit = max(ok, key=lambda c: _ratio(ro_key(w), ro_key(c)))
         if hit:

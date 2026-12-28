@@ -12,6 +12,7 @@ live:
   input_gain_db: 0            # input gain in dB (-12..+30), the fader on the control page
   input_gain_auto: true       # automatic gain: level each speaker toward input_gain_target_db (bench: 26 vs 21 of 52)
   ro_inside_en: true         # idea 12: Romanian said in English mode is captioned from the Romanian transcript
+  english_inside: true       # idea 12: an English sentence in a Romanian sermon is shown as said, not translated from scraps
   phrase_repair: true        # idea 28: stock phrases the Romanian recogniser misheard, repaired by their context
   lang_min_db: -40           # idea 37: speech quieter than this (dBFS) never switches the captions to English
   other_language_drop: true  # idea 37: a piece in neither Romanian nor English (Spanish) is not captioned
