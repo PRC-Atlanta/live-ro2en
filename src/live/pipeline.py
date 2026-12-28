@@ -1286,9 +1286,12 @@ class PipelineMixin:
         lvl = None
         if hasattr(self, "_level_over") and ev.get("t_start") is not None and ev.get("t_end") is not None:
             lvl = self._level_over(ev["t_start"], ev["t_end"])
+        det = getattr(self, "_song_det", None)
+        snd = det.sound_of(ev["t_start"], ev["t_end"]) if det and ev.get("t_start") and ev.get("t_end") else None
+        snd = {"sound": snd} if snd else {}
         if hasattr(self, "_gain_now"):
-            return {"gain_db": self._gain_now(), "gain_auto": self._gain_auto(), "level": lvl}
-        return {"gain_db": float(self.lc.get("input_gain_db", 0) or 0), "gain_auto": False, "level": lvl}
+            return {"gain_db": self._gain_now(), "gain_auto": self._gain_auto(), "level": lvl, **snd}
+        return {"gain_db": float(self.lc.get("input_gain_db", 0) or 0), "gain_auto": False, "level": lvl, **snd}
 
     def _log_event(self, rec: dict):
         self._write_log({**rec, "time": dt.datetime.now().isoformat(timespec="milliseconds")})
@@ -1583,6 +1586,17 @@ class PipelineMixin:
             self._log_failure(ev, "overlap_repeat", lang=lang, source=text)
             return None, {}
         return kept, {"overlap_trimmed": dropped}
+
+    def _on_sound(self, ev: dict):
+        """What the last 3 s of input sounded like (engine): kept for the phrases spoken over it.
+        A detected song that ended in silence or in music alone is released here; one that ended
+        in speech is released by the spoken phrase (`_song_hold`)."""
+        det = getattr(self, "_song_det", None)
+        if det is None:
+            return
+        det.hear(ev["t0"], ev["t1"], ev["speech"], ev["singing"], ev["music"])
+        if det.tick(ev["t1"]) and self.song_on and self.song_auto:
+            self.song(False, auto=True)
 
     def _song_hold(self, ev: dict, lang: str, text: str) -> bool:
         """During a song (the operator's Song key, or singing detected with live.song_detect)

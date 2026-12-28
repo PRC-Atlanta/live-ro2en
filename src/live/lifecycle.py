@@ -880,6 +880,10 @@ class LifecycleMixin:
                     self.partial = ev["text"]
                 elif t == "clause":
                     self._on_clause(ev)
+                elif t == "sound":                   # speech or singing (the song detector)
+                    if current:
+                        self._on_sound(ev)
+                    continue
                 elif t == "quiet":                   # silence after the last piece (the sentence buffer)
                     if current:
                         self._on_quiet(ev)

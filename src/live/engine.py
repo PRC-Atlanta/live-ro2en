@@ -12,6 +12,8 @@ stdout events (one JSON per line; docs/app_contract.md has the full list):
   {"type":"clause","id":n,"ro":..,"multi":..,"t_start":..,"t_end":..,"t_emit":..,"stt_s":..}
   {"type":"quiet","t":..,"since":..}                             every 0.5 s of silence (up to 3 s) once
                                                                  all speech is sent: the sentence buffer
+  {"type":"sound","t0":..,"t1":..,"speech":..,"singing":..,"music":..}  what 3 s of audio sound like, every
+                                                                 1.5 s while live (sound.py; the song detector)
   {"type":"eof"} when a --file source ends
 stdin commands: mode, stop, listen {on}, cfg {cfg}, keywords {words, ro}, device {device}, gain {db},
   agc {on, target_db}: automatic input gain (AutoGain) on/off and its target speech level.
@@ -660,6 +662,7 @@ def loading(label: str, pct: float) -> None:
 class Engine:
     meter: LevelMeter | None = None                      # set by main(); tests run without one
     ctl: SourceCtl | None = None                         # set by main(): the automatic gain hears the VAD
+    ear = None                                           # set by main(): sound.SoundEar, speech or singing
 
     def __init__(self, stt_name: str, mode: str, cfg: dict):
         self.mode = mode
@@ -986,6 +989,8 @@ class Engine:
                 meter.voice(p >= self.pt.threshold)
             if ctl is not None:
                 ctl.voiced(ts, p >= self.pt.threshold)      # the automatic gain steers by speech only
+            if listening and self.ear is not None:
+                self.ear.feed(ts, fr)
             if not listening:                            # hold: meter only; keep the pre-roll
                 pre = (pre + [(ts, fr)])[-self.pre_roll:]
                 continue
@@ -1091,13 +1096,20 @@ def main(make_engine=None) -> None:
     eng.realtime = (not a.file or a.realtime) and bench_clock() is None   # a fast file run is not "behind"
     eng.meter = meter
     eng.ctl = ctl
+    if make_engine is None and cfg.get("sound", True):
+        import sound
+        eng.ear = sound.SoundEar(lambda r: emit({"type": "sound", **r}), lambda m: emit({"type": "warn", "msg": m}))
     src = threading.Thread(target=file_source if a.file else mic_source,
                            args=((a.file, a.realtime) if a.file else (a.device,)) + (q, stop),
                            kwargs={"ctl": ctl}, daemon=True)
     emit({"type": "ready", "stt": a.stt, "multi": eng.multi is not None, "source": a.file or a.device or "default",
           "hold": bool(a.hold)})
     src.start()
-    eng.run(q, stop, hold=a.hold, idle_watch=not a.file)
+    try:
+        eng.run(q, stop, hold=a.hold, idle_watch=not a.file)
+    finally:
+        if eng.ear is not None:
+            eng.ear.close()
 
 
 def _exit_soon(q: queue.Queue, stop: threading.Event, grace_s: float) -> None:

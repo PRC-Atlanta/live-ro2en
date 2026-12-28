@@ -147,6 +147,8 @@ listed here.
 
 - `ready {stt, multi, source}`
 - `partial {text}`
+- `sound {t0, t1, speech, singing, music}`: what 3 s of input sound like (0-1 each), every 1.5 s while live
+  (macOS's sound classifier in a child process, `sound.py`); the song detector judges each phrase by it.
 - `quiet {t, since}`: silence after the last chunk (all speech before it sent), every 0.5 s up to
   3 s; `t` and `since` (the last voiced frame) on the engine's clock. The app's sentence buffer
   (`live.translate_sentences`) sends a sentence that ended there without waiting for the next chunk

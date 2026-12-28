@@ -249,3 +249,95 @@ def test_operator_ending_a_detected_song_keeps_the_detector_quiet(tmp_path):
     live.song(True, auto=True)
     live.song(True)                                             # pressed during a detected song: theirs now
     assert live.song_on and not live.song_auto
+
+
+# --- idea 18 (2026-12-23): singing told from speech by its sound -------------------------------
+def _hear(det, t0, t1, speech, singing, music=0.2):
+    """Sound scores for t0..t1, as the engine sends them: 3 s windows every 1.5 s."""
+    t = t0
+    while t + 3 <= t1:
+        det.hear(t, t + 3, speech, singing, music)
+        t += 1.5
+
+
+def _on(det, t0, t1, text="cuvinte"):
+    return det.update(text, t0, t1, None, 0)[0]
+
+
+def test_song_by_sound_holds_from_the_first_line_to_the_first_spoken_one():
+    det = song.SongDetector()
+    _hear(det, 0, 30, 0.85, 0.02)
+    _hear(det, 30, 90, 0.2, 0.75, 0.6)
+    _hear(det, 90, 120, 0.85, 0.02)
+    assert not _on(det, 20, 26)
+    assert _on(det, 31, 36) and _on(det, 50, 54) and _on(det, 84, 89)
+    assert not _on(det, 91, 95)
+
+
+def test_a_prayer_over_music_or_a_fervent_voice_is_not_a_song():
+    det = song.SongDetector()
+    _hear(det, 0, 60, 0.6, 0.38, 0.8)                           # a prayer over the piano, voice near singing
+    assert not any(_on(det, t, t + 5) for t in range(3, 50, 6))
+    det.hear(60, 63, 0.53, 0.63, 0.3)                           # one unclear phrase alone starts nothing
+    assert not _on(det, 60, 63)
+    _hear(det, 63, 90, 0.05, 0.02, 0.9)                         # music alone neither
+    assert not _on(det, 70, 74)
+
+
+def test_unclear_singing_starts_a_song_on_the_second_line_and_one_clear_word_does_not_end_it():
+    det = song.SongDetector()
+    _hear(det, 0, 30, 0.4, 0.5)
+    assert not _on(det, 3, 8) and _on(det, 10, 15)
+    _hear(det, 30, 36, 0.7, 0.45)
+    _hear(det, 36, 50, 0.2, 0.7)
+    assert _on(det, 31, 35) and _on(det, 40, 45)                # a line sung with clear words
+    _hear(det, 50, 70, 0.7, 0.4)
+    assert _on(det, 52, 56) and not _on(det, 58, 62)            # speaking over the music: two in a row
+
+
+def test_a_song_ends_by_itself_when_nobody_sings():
+    det = song.SongDetector()
+    _hear(det, 0, 20, 0.1, 0.8)
+    assert _on(det, 5, 10) and not det.tick(30)
+    _hear(det, 20, 60, 0.02, 0.01, 0.9)
+    assert det.tick(59) and not det.on and not det.tick(59)
+
+
+def test_no_sound_scores_falls_back_to_words_and_level():
+    det = song.SongDetector()
+    _hear(det, 0, 10, 0.1, 0.8)
+    assert det.sound_of(100, 105) is None                       # the listener died: old scores judge nothing
+
+
+def test_pipeline_holds_and_releases_a_song_by_its_sound(tmp_path):
+    seen = []
+    live = _live(tmp_path, translate=lambda t, *a, **k: seen.append(t) or f"EN: {t}")
+    live.lang.set_mode("ro-en")
+    live.lc["song_detect"] = True
+    t = time.time() - 200
+
+    def sound(a, b, speech, singing, music=0.2):
+        while a + 3 <= b:
+            live._on_sound({"type": "sound", "t0": t + a, "t1": t + a + 3, "speech": speech, "singing": singing, "music": music})
+            a += 1.5
+    sound(0, 10, 0.85, 0.02)
+    live._handle(_clause(1, t + 2, t + 8, ro="Haideți să cântăm împreună."))
+    sound(10, 30, 0.2, 0.75)
+    live._handle(_clause(2, t + 12, t + 17, ro="O veste minunată."))
+    assert live.song_on and live.song_auto and live.pp.shown[-1] == "♪" and len(seen) == 1
+    sound(30, 60, 0.02, 0.01, 0.9)                              # the band plays on, nobody sings
+    assert not live.song_on
+    sound(60, 70, 0.85, 0.02)
+    live._handle(_clause(3, t + 61, t + 68, ro="Binecuvântăm numele Tatălui."))
+    assert seen[-1] == "Binecuvântăm numele Tatălui."
+    rec = [r for r in _log(live) if r.get("outcome") == "song"][-1]
+    assert rec["song"]["sound"]["singing"] == 0.75
+
+
+def test_operator_song_is_never_ended_by_the_sound(tmp_path):
+    live = _live(tmp_path)
+    live.lc["song_detect"] = True
+    live.song(True)
+    for a in range(0, 60, 3):
+        live._on_sound({"t0": a, "t1": a + 3, "speech": 0.9, "singing": 0.0, "music": 0.0})
+    assert live.song_on
