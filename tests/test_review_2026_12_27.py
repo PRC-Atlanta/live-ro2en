@@ -106,3 +106,40 @@ def test_a_not_in_the_wrong_clause():
     out, info = guards.check(Tr(right), src, "We are not afraid of what we do not understand.", "ro", "en")
     assert out == right and info["guard"]["issues"]["negation"]["clause"]
     assert guards.mismatches("Nu ne e frică de ce nu înțelegem.", "We are not afraid of what we do not understand.", "ro", "en") == {}
+
+
+# --- idea 35: a negation or «să» cut off from its verb ------------------------------------------------
+@pytest.mark.parametrize("text, held", [
+    ("Dumnezeu ne-a trimis un mântuitor, să nu ne", True), ("ca să ne.", True), ("vrem să vă", True), ("și nu te", True),
+    ("ca să-l", True), ("L-am văzut și ne", False), ("ne-a zis să mergem", False), ("a spus că nu vine", False),
+])
+def test_a_clitic_after_sa_or_nu_waits_for_its_verb(text, held):
+    import pipeline
+    import sentences
+    from segmenter import clitic_end
+    assert clitic_end(text) is held
+    assert pipeline.open_end(text) is held and pipeline.dangling(text) is held
+    assert sentences.held_word(text.split()) is held
+
+
+def test_the_cut_leaves_the_whole_negation_for_the_next_piece():
+    from segmenter import held_back
+    assert held_back("un mântuitor, să nu ne".split()) == 3
+    assert held_back("vrem ca să ne".split()) == 2
+    assert held_back("un mântuitor, să nu ne.".split()) == 0        # the recogniser closed a sentence there
+
+
+def test_an_invitation_heard_with_a_full_stop():
+    ask = lambda s: any("invites" in n for n in guards.notes(s, "ro"))     # noqa: E731
+    assert ask("da, dar n-ai vrea să treci la viață din belșug.") and ask("N-ai vrea tu să vii?")
+    assert not ask("N-ai vrea să faci parte din Laodiceea, care e tot biserică.")
+    assert not ask("dacă nu vreți să venim în casă, stăm afară") and not ask("de ce nu vrei să vii?")
+
+
+def test_we_have_a_mediator():
+    src = "nu avem un mijlocitor între noi și Dumnezeu, Domnul Isus Hristos, binecuvântat să fie numele Lui."
+    assert any("we have" in n for n in guards.notes(src, "ro"))
+    assert not guards.mismatches(src, "we have a mediator between us and God, the Lord Jesus Christ", "ro", "en")
+    for other in ("nu avem un mijlocitor pentru pacea aceasta.", "nu avem un alt mijlocitor decât Isus Hristos",
+                  "nu avem un Mare Preot care să n-aibă milă de noi, ci pe Isus"):
+        assert not any("we have" in n for n in guards.notes(other, "ro"))

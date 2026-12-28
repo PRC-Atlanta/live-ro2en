@@ -28,7 +28,7 @@ import song
 import translate
 from captions import comma_parts, tidy_clause
 from langid import looks_romanian, score as lang_score
-from segmenter import DANGLING, NEGATION_END, split_clauses
+from segmenter import DANGLING, NEGATION_END, clitic_end, split_clauses
 from speech import GOD_CAP_RO
 from textnorm import apply_spellings, fold_diacritics, tokens
 
@@ -55,7 +55,7 @@ def dangling(text: str) -> bool:
     words = tokens(text)
     if not words:
         return False
-    if words[-1] in DANGLING or words[-1] in NEGATION_END:
+    if words[-1] in DANGLING or words[-1] in NEGATION_END or clitic_end(text):
         return True
     return words[-1] == "mai" and len(words) > 1 and words[-2] in NEGATION_END     # «nu mai.»
 
@@ -93,6 +93,8 @@ def open_end(text: str) -> bool:
     words = [fold_diacritics(w) for w in tokens(t)]
     if len(words) < 2:
         return False
+    if clitic_end(t):                                   # «să nu ne.» | «temem» (2026-12-25)
+        return True
     last, before = words[-1], words[-2]
     if last in TRANSITIVE_END and (last in SAY_END or before not in _OBJECT_CLITIC):
         return True

@@ -427,12 +427,22 @@ _ONLY = re.compile(r"\b(?:nothing|no one|nobody|none|no other)\b[^.?!;]{0,40}?\b
                    re.I)
 
 
+# 2026-12-27, 18:44:23: «nu stăm în fața unui zid… nu avem un mijlocitor între noi și Dumnezeu, Domnul Isus
+# Hristos» → "we do not have an intercessor". Checked on the recording: «nu avem» with no pause after «nu», a
+# rhetorical "do we not have…"; the sentence names Him, so we have one. (Heb 4:15 «nu avem un Mare Preot care
+# să n-aibă milă» is the verse's own double negative.)
+_WE_HAVE_HIM = re.compile(r"\bnu\s+avem\s+(?:noi\s+)?(un\s+)?(mijlocitor|m[âa]ntuitor|mare\s+preot|avocat|ap[ăa]r[ăa]tor)\b"
+                          r"(?!\s+(?:care\s+s[ăa]\s+n|alt|dec[âa]t))(?=[^.?!]*\b(?:Isus|Iisus|Hristos|Cristos)\b)", re.I)
+
+
 def _negation_explained(src: str, out: str, lang: str, src_not: bool, alt: str = "") -> bool:
     """A "not" on one side only that is no reversal: said with other words, or a «nu» the other recogniser
     did not hear in the same words (its transcript has the sense the translation has)."""
     en, ro = (out, src) if lang == "ro" else (src, out)
     en = en.replace("\u2019", "'")
     ro_not = src_not if lang == "ro" else not src_not
+    if ro_not and _WE_HAVE_HIM.search(ro):
+        return True
     if ro_not:
         if _EN_UNABLE.search(en) or (_RO_WITHOUT.search(ro) and not negated(re.sub(
                 r"\bf[ăa]r[ăa]\b(?:\W+\w+){0,3}?\W+n(?:iciun|icio|ici|imic|imeni)\b", " ", ro, flags=re.I), "ro")):
@@ -655,6 +665,11 @@ def lord_domnul(text: str, prev: str = "", info: dict | None = None) -> str:
     return fixed
 
 
+# «da, dar n-ai vrea să treci la viață din belșug.» (2026-12-27, a full stop for the "?") → "you wouldn't want to
+# move into a life of abundance": after dar / da / și / oare, or with «tu», it invites. A bare «N-ai vrea să faci
+# parte din Laodiceea» stays a statement (2026-11-15, question_for_statement).
+_INVITES = re.compile(r"(?:\b(?:dar|da|și|oare)\b[\s,]+(?:n-a(?:i|ți)\s+vrea|nu\s+(?:ți|v)-ar\s+plăcea|nu\s+vr(?:ei|eți))\s+(?:și\s+)?(?:tu\s+)?"
+                      r"(?:să|ca)\b|\bn-a(?:i|ți)\s+vrea\s+(?:și\s+)?(?:tu|voi)\s+să\b)[^.?!]*", re.I)
 _NUI_ASA = re.compile(r"\bnu-i a[șs]a\s+c[ăa]\b|\bnu\s+e(?:ste)?\s+a[șs]a\s+c[ăa]\b", re.I)
 
 
@@ -681,6 +696,12 @@ def notes(text: str, lang: str) -> list[str]:
             out.append("«" + x.strip() + "» is a rhetorical question, \"Don't you want …?\" (\"Don't you want those who "
                        "left to come back?\"), also without a question mark: keep it a question.")
             break
+    if m := _INVITES.search(t):
+        out.append("«" + m.group(0).strip(" ,") + "» is a question that invites: \"wouldn't you like to …?\", also "
+                   "without a question mark; never \"you wouldn't want to\".")
+    if _WE_HAVE_HIM.search(t):
+        out.append("«nu avem un …» is rhetorical here: the sentence names Christ, so we have Him. Write \"we have a "
+                   "…\", never \"we do not have\".")
     if _NUI_ASA.search(t):
         out.append("«nu-i așa că …?» means «isn't it true that …?»: keep it a question, it is not a "
                    "negation.")

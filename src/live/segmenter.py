@@ -31,6 +31,15 @@ DANGLING = frozenset("din de la în cu pe pentru și că care dar iar sau ca să
 # «mai recunoaștem» came out "where we do not" | "we again recognize" (2026-11-08 evening, idea 35)
 NEGATION_END = frozenset({"nu", "nici", "n"})
 SENTENCE_END = (".", "!", "?", "…")
+# 2026-12-25: «să nu ne» | «temem de acest Mântuitor» → "so that we" | "fear this Savior": a pronoun after
+# «să» or a negation needs its verb
+_CLITIC_END = re.compile(r"(?:^|[^\w])(?:să|sa|nu|n)(?:\s+|-)(?:ne|te|vă|va|se|îl|il|îi|ii|mă|ma|le|îmi|imi|îți|iti|"
+                         r"își|isi|i|l|o|m|s|v|mi|ți)\W*$", re.I)
+
+
+def clitic_end(text: str) -> bool:
+    """A Romanian piece that stops on «să ne», «să vă», «nu te», «să nu ne»: its verb comes next."""
+    return bool(_CLITIC_END.search(text or ""))
 
 
 def held_back(words: list[str]) -> int:
@@ -40,7 +49,12 @@ def held_back(words: list[str]) -> int:
     grijă. Priviți» | «cât de»). The recogniser, hearing the audio only up to the cut, used not to
     give these at all; with the audio past the cut it does (idea 25), and a piece that ends on
     one is held by the pipeline (`dangling`), so the first word came later (bench 2026-11-15:
-    within 8 s 85.8 -> 80.1%). A word that closes a sentence stays («Țineți-vă tari? Nu.»)."""
+    within 8 s 85.8 -> 80.1%). A word that closes a sentence stays («Țineți-vă tari? Nu.»).
+    «să nu ne» goes whole (3 words): its verb is in what follows."""
+    if len(words) > 1 and not words[-1].rstrip().endswith(SENTENCE_END) and clitic_end(" ".join(words[-2:])):
+        n = 2 if "-" not in words[-1] else 1
+        before = _WORD.findall(words[-1 - n].lower()) if len(words) > n else []
+        return n + bool(before and before[-1] in ("să", "nu", "nici") and not words[-1 - n].endswith(SENTENCE_END))
     n = 0
     while n < 2 and n < len(words):
         w = words[-1 - n].rstrip()
