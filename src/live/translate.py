@@ -322,6 +322,38 @@ def verse_leftover(prev: str, caption: str, lead: str = "") -> tuple[str, str] |
     return head, caption
 
 
+_SAYS_THAT = re.compile(r"\b(?:says?|said|tells|told|saying|writes|spune|zice|zis|scrie)\s+(?:to\s+(?:him|her|them|us)\s+)?(?:that|că)\s+(?=\S)", re.I)
+
+
+def said_again(prev: str, caption: str) -> str:
+    """`prev` without its last clauses when they say the first words of the verse caption after it: "which
+    says thus: "Christ is" | "Jesus Christ is the same yesterday," (Heb 13:8, 2026-12-27 evening), "says that
+    all these things happened" | "Now all this has happened" (Mt 1:22), «iată, eu sunt cu tine» | «Și iată că
+    Eu sunt cu voi» (Mt 28:20). Half of a clause's words or more are in the caption's first words."""
+    keep = prev.rstrip()
+    while keep:
+        cuts = [m.end() for m in _TAIL_BREAK.finditer(keep)] + [m.end() for m in _SAYS_THAT.finditer(keep)]
+        k = max(cuts, default=0)
+        tail = keep[k:]
+        words = _g4(tail)
+        start = " ".join(caption.split()[:len(tail.split()) + 4])
+        every, begun = _wordlist(tail), set(_wordlist(start))
+        same = sum(w in begun for w in every)            # the little words too: «eu sunt cu tine»
+        if not every or len(every) > 8 or not (words and len(words & _g4(start)) >= 0.5 * len(words)
+                                               or same >= 0.6 * len(every) > 1 or
+                                               same >= 0.5 * len(every) and words & _g4(start)):
+            break
+        keep = keep[:k].rstrip()
+    return keep
+
+
+def said_already(after: str, caption: str) -> bool:
+    """The words after a verse caption are its last words again: "…of many hearts may be revealed.” | "of the
+    heart." (Luke 2:35), «…cu mulțumiri. | către Dumnezeu.» (Phil 4:6)."""
+    words = _g4(after)
+    return bool(words) and len(after.split()) <= 4 and words <= _g4(" ".join(caption.split()[-14:]))
+
+
 def _wordlist(text: str) -> list[str]:
     return [fold_diacritics(fix_cedilla(w.lower())) for w in re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text)]
 
@@ -598,6 +630,10 @@ class NLLBTranslator:
         if src == "en" and tgt == "ro" and EN_RO_GLOSSARY:   # ideas 13, 41: en_ro.py
             befores = [" ".join([self._said_before(text), *sents[:i]]) for i in range(len(sents))]
             sents = [en_ro.before(t, getattr(glossary, "names", None) or (), b) for t, b in zip(sents, befores)]
+            replies = [en_ro.reply(t) for t in said]
+            if all(replies):                      # "Okay.", "Jesus.": a fixed table, NLLB is not asked
+                self.last_truncated = False
+                return postedit(" ".join(replies), tgt)
         with self._tok_lock:                      # the language tag and the encoding that uses it, together
             self.tok.src_lang = NLLB_CODES[src]
             batch = [self.tok.convert_ids_to_tokens(self.tok.encode(t)) for t in sents]
@@ -609,14 +645,14 @@ class NLLBTranslator:
         if tgt == "ro":
             outs = [en_ro_glossary(t, nllb_ro_fix(t, o)) for t, o in zip(said, outs)]
             if src == "en" and EN_RO_GLOSSARY:
-                outs = [en_ro.after(t, o, b) for t, o, b in zip(said, outs, befores)]
+                outs = [en_ro.reply(t) or en_ro.after(t, o, b) for t, o, b in zip(said, outs, befores)]
         out = " ".join(o for o in outs if o)
         if tgt == "ro" and _AMEN_EN.search(text):
             out = _AMEN_RO_WRONG.sub("Amin", out)
         return postedit(out, tgt)
 
 
-_FILLERS_EN = re.compile(r"(?:^|(?<=[\s,.;:!?]))(?:um+|uh+|uhm+|erm+|hmm+)\b[,.]?\s*", re.I)
+_FILLERS_EN = re.compile(r"(?:^|(?<=[\s,.;:!?]))(?:um+|uh+|uhm+|erm+|hmm+|mm+)\b[,.]?\s*", re.I)
 # a repeat with only a space between is a stutter ("I I", "the the"); one with a comma is said on
 # purpose ("Holy, holy, holy", "Truly, truly", "Amen, amen", "No, no, no") and is kept
 _STUTTER = re.compile(r"\b(\w+(?:'\w+)?)(?:\s+\1\b)+", re.I)
@@ -912,7 +948,7 @@ class MLXLLMTranslator:
                 lines.append("Names (keep exactly as written): " + ", ".join(keep))
         if hint:
             lines.append("Scripture: " + hint)
-        warn = guards.notes(text, src) + ([note] if note else [])
+        warn = guards.notes(text, src, " ".join(c[0] for c in self.context[-3:] if c[2] == "ro")) + ([note] if note else [])
         if warn:
             lines.append("Note: " + " ".join(warn))
         n = max(self.context_clauses, 0)

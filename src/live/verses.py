@@ -61,6 +61,9 @@ NEAR_OWN = 2
 NEAR_QUALITY = 0.6
 NEAR_IDF = 4.0          # summed rarity of the current piece's matching content words
 SHOW_QUALITY = 0.85     # a verse is captioned only when the whole piece is the verse and matches this well
+PASSAGE_QUALITY = 0.7   # ... or this well, inside a passage read earlier in the service (idea 3, 2026-12-27)
+PASSAGE_WORDS = 6       # ... and this many matching words
+PASSAGE_NEXT = 3        # verses after a passage already read that still count as it
 KEEP_LOCK = 4           # pieces a matched passage stays "near" after its last match
 NEAR_VERSES = 4         # verses after the reference (or the last match) searched as "near"
 MIN_SIM = 0.7           # word similarity that counts as a match
@@ -103,6 +106,7 @@ _KJV = {"thee": "you", "thou": "you", "ye": "you", "thy": "your", "thine": "your
         "hast": "have", "doth": "does", "dost": "do", "art": "are", "shalt": "shall", "wilt": "will",
         "unto": "to", "saith": "says", "spake": "spoke", "yea": "yes"}
 _TOK = {"ro": re.compile(r"[0-9a-zăâîșț]+"), "en": re.compile(r"[0-9a-z]+")}
+_READ_NUMBER = re.compile(r"^\W*(\d{1,3})(?:\s*[-–]\s*\d{1,2})?\s*[.,:;]?\s+(?=[^\W\d_])")
 _BREAK = re.compile(r"[,;:.!?…—–]")
 _END = re.compile(r"[;:.!?…][\"”’»]*$")             # a word that ends a sentence
 
@@ -284,6 +288,7 @@ class Match:
     lead: str = ""               # the published words from the start of its sentence to the caption's
     #                              first word, when the caption starts mid-sentence (idea 3, 2026-11-29)
     inside: bool = False         # the piece is more words of the verse just captioned (idea 3)
+    read: bool = False           # a looser match inside a passage read in this service (idea 3)
 
     def log(self) -> dict:
         d = {"ref": self.ref, "score": self.score, "words": self.words, "near": self.near}
@@ -293,6 +298,8 @@ class Match:
             d["lead"] = self.lead
         if self.inside:
             d["inside"] = True
+        if self.read:
+            d["read"] = True
         if not self.caption and not self.inside:
             d["held"] = True
         return d
@@ -307,7 +314,7 @@ def shown(m: "Match") -> bool:
     caption yet) is translated too: the next one may not qualify, and its words would be lost."""
     if m.inside:
         return True
-    return bool(m.caption) and not m.before and not m.after and m.score >= SHOW_QUALITY
+    return bool(m.caption) and not m.before and not m.after and (m.score >= SHOW_QUALITY or m.read)
 
 
 def align(w: list[str], r: list[str]) -> list[tuple[int, int, float]]:
@@ -444,6 +451,7 @@ class Matcher:
         self.pending_tail = None  # the same, set by the caption just made (moved to `tail` on the next piece)
         self.n = 0                # pieces seen
         self.recent: dict = {}    # verse -> (target words captioned up to, piece number)
+        self.passages: list[list[int]] = []     # [first, last] verse of each passage read in this service
         self.last_span = None     # (first verse, last verse) of the caption just made
         self.shown_words: list[str] = []   # the caption just made, its lead included (idea 3)
 
@@ -464,6 +472,42 @@ class Matcher:
             a, z = self.lock
             out.append((max(0, a - 1), min(len(b.refs) - 1, z + NEAR_VERSES)))
         return out
+
+    def _passages(self) -> list[tuple[int, int]]:
+        """The passages read so far (two verses or more captioned as published), with the next verses: a
+        sermon on Luke 2:25-35 comes back to it for an hour, and a chapter goes on verse after verse."""
+        last = len(self.bible.refs) - 1
+        return [(max(0, a - 1), min(last, z + PASSAGE_NEXT)) for a, z in self.passages if z > a]
+
+    def _remember(self, a: int, z: int):
+        for p in self.passages:
+            if p[0] - PASSAGE_NEXT - 1 <= z and a <= p[1] + PASSAGE_NEXT + 1:
+                p[0], p[1] = min(a, p[0]), max(z, p[1])
+                return
+        self.passages.append([a, z])
+
+    def _passage_read(self, out: "Match", said: int) -> bool:
+        """A looser match counts inside a passage read in this service: the published words must cover what was
+        said, and not start in the middle of one sentence and go on into the next."""
+        n = len(out.caption.split())
+        return bool(out.caption and not out.inside and out.score >= PASSAGE_QUALITY and out.words >= PASSAGE_WORDS
+                    and self.last_span is not None and 0.7 * said <= n <= 2.2 * said
+                    and not (out.caption[:1].islower() and re.search(r"[.!?][”’\"]*\s", out.caption))
+                    and any(a <= self.last_span[0] and self.last_span[1] <= z for a, z in self._passages()))
+
+    def _verse_number(self, text: str, ref=None) -> str:
+        """The text without the verse number read out at its start («23-2 Isus i-a zis», John 11:23), when it
+        is one of the next verses of the passage being read or of the reference in force."""
+        m = _READ_NUMBER.match(text)
+        if not m or self.bible is None:
+            return text
+        near = set()
+        if self.lock is not None and self.lock_left > 0:
+            a, z = self.lock
+            near = {self.bible.refs[v][2] for v in range(a, min(len(self.bible.refs), z + PASSAGE_NEXT + 2))}
+        if ref is not None and ref.book is not None and ref.verse:
+            near.update(range(ref.verse, (ref.verse_end or ref.verse) + PASSAGE_NEXT + 1))
+        return text[m.end():] if int(m.group(1)) in near else text
 
     def _book(self, ref) -> tuple[int, int] | None:
         """(first verse, last verse) of the announced reference's book."""
@@ -503,6 +547,7 @@ class Matcher:
         """The published text for this piece if it is part of a verse, else None. Call once per
         piece, in order (the piece is remembered as context for the next ones). `announced`: the
         reference was named in this piece, so its verses may be captioned again."""
+        text = self._verse_number(text, ref)
         piece = words(text, src)
         self.n += 1
         if announced:                                   # named again: may be read again
@@ -534,11 +579,15 @@ class Matcher:
                 and not out.inside and not self._in_ref(ref):
             out.caption = ""                            # "feet yet." for the stutter «picioare nuț» (2026-11-08)
         if out is not None and not shown(out):
+            out.read = self._passage_read(out, len(piece))
+        if out is not None and not shown(out):
             self.done, self.next_src, self.lock, self.lock_left = saved
             out = None                                  # translated as usual, as if never matched
             self.pending_tail, self.recent, self.shown_words = None, recent, shown_words
             if prev_verse and self.lock is not None:
                 out = self._inside(text, piece, next_src, tgt)
+        if out is not None and out.caption and not out.inside and self.last_span is not None:
+            self._remember(*self.last_span)
         self.prev_verse = out is not None
         self.tail, self.pending_tail = self.pending_tail, None
         return out
@@ -572,6 +621,11 @@ class Matcher:
         found = []
         for st in self.bible.streams[src]:
             regions = [(int(st.first[a]), int(st.first[z + 1]), True) for a, z in self._near(ref)]
+            for a, z in self._passages():               # read earlier: never on three words («dragostea lui Dumnezeu»)
+                lo, hi = int(st.first[a]), int(st.first[z + 1])
+                cand = self._judge(st, w, h, lo, align(w, st.keys[lo:hi]), True)
+                if cand is not None and len(cand["mine"]) >= PASSAGE_WORDS:
+                    found.append(cand)
             # a region found by its words in the announced book is near too: the chapter heard may be
             # wrong («Iov … capitolul 4» for 42, 2026-11-29, idea 3)
             book = self._book(ref)
@@ -731,6 +785,8 @@ class Matcher:
         if 0 < i0 < 3:
             if p0 > vlo and sim("".join(lead), st.keys[p0 - 1]) >= MIN_SIM:
                 p0, i0 = p0 - 1, 0
+            elif p0 > vlo and i0 == 1 and len(lead[0]) >= 5 and lead[0][:5] == st.keys[p0 - 1][:5]:
+                p0, i0 = p0 - 1, 0                      # «sloboa în pace» for «slobozește» (Luke 2:29)
             elif None not in (q := edge(lead, max(vlo, p0 - 4), p0)):
                 p0, i0 = min(q), 0
         tail = [k for k, *_ in piece[i1 + 1:]]

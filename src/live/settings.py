@@ -669,7 +669,8 @@ class SettingsMixin:
         self.cfg["spellings"] = merge_spellings(self._base_cfg.get("spellings"), self._user.get("spellings"),
                                                 term_spellings(self.session_terms))
         words = list(dict.fromkeys(self.user_keywords() + self._session_words()))
-        ro = self.cfg["ro_names"] = namelist.ro_names(self.gloss)
+        ro = self.cfg["ro_names"] = namelist.boosted(namelist.ro_names(self.gloss),
+                                                     [t.get("ro") or "" for t in self.gloss.session or []])
         heard = getattr(self, "_heard_names", None)          # idea 2: what this service taught
         boost = list(dict.fromkeys(ro + (heard.boost() if heard is not None else [])))
         eng = getattr(self, "engine", None)

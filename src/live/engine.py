@@ -131,9 +131,23 @@ CHURCH_PHRASES = ["slăvit să fie Domnul", "slăviți să fie", "lăudat să fi
                   # («s-a comparat cu» was boosted too: it pulled «s-ar fi» to «s-a fi» and «s-au» to «s-a» in
                   # br-random-1, WER 4.54 → 4.58 %; phrase_repair mends «s-a cumpărat … cu Dumnezeu» instead)
                   "inima dumitale", "inimii dumitale", "olog", "ologul",
-                  "îți capeți vederea", "împătrit"]
+                  "îți capeți vederea", "împătrit",
+                  # Christmas 2026: «mie veșnică» (mânie) → "eternal honey", «dincolo de Ile» (iesle) → "beyond the
+                  # islands", «buricii» (bunicii) → "the donkeys", «duc de amânare» (duh) → "a duke", «duhul de
+                  # hârtie» (cârtire) → "of paper", «Belșuga», «să-i votez cu Duhul» → "vote", «intona unim».
+                  # («Atalia» fixed «Natalia a devenit împărăteasă» and was left out, the name Natalia is common:
+                  # phrase_repair.py; «stânca mea», «Psalmi», «îmbelșugat» fixed nothing)
+                  "mânia lui Dumnezeu", "o mânie viitoare", "o mânie veșnică", "o mânie prezentă", "iesle",
+                  "dincolo de iesle", "bunicii", "un duh de", "cârtire", "belșug", "belșugul", "să-i botezi", "un imn"]
                   # "Satu Mare" was boosted 12-01 to 12-10: it pulled «Fiul Său» to «Fiul Satu» (4 times);
                   # the town is in glossary.csv
+# only in December: the wise men, heard «mai», «mări», «mașii» (idea 9)
+DECEMBER_PHRASES = ["magi", "magii", "magilor"]
+
+
+def church_phrases(month: int | None = None) -> list[str]:
+    return CHURCH_PHRASES + (DECEMBER_PHRASES if (month or time.localtime().tm_mon) == 12 else [])
+
 
 class NemoSTT:
     """NeMo hybrid TDT/CTC model called directly: preprocessor + encoder on the Apple GPU
@@ -797,7 +811,7 @@ class Engine:
         if stt is None or not hasattr(stt, "set_names"):
             return
         try:
-            stt.set_names([str(x) for x in names or [] if str(x).strip()] + CHURCH_PHRASES, self.name_boost)
+            stt.set_names([str(x) for x in names or [] if str(x).strip()] + church_phrases(), self.name_boost)
         except Exception as e:                           # noqa: BLE001  recognition goes on unboosted
             emit({"type": "warn", "msg": f"names not boosted in Romanian recognition: {type(e).__name__}: {e}"})
 

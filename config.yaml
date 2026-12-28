@@ -45,10 +45,13 @@ live:
   input_gain_db: 0            # input gain in dB (-12..+30), the fader on the control page
   input_gain_auto: true       # automatic gain: level each speaker toward input_gain_target_db (bench: 26 vs 21 of 52)
   ro_inside_en: true         # idea 12: Romanian said in English mode is captioned from the Romanian transcript
+  english_inside: true       # idea 12: an English sentence in a Romanian sermon is shown as said, not translated from scraps
+  second_word: true          # idea 44: a word that is no Romanian word gives way to the other recogniser's
   phrase_repair: true        # idea 28: stock phrases the Romanian recogniser misheard, repaired by their context
   lang_min_db: -40           # idea 37: speech quieter than this (dBFS) never switches the captions to English
   other_language_drop: true  # idea 37: a piece in neither Romanian nor English (Spanish) is not captioned
   glossary_en_ro: true       # idea 13: English → Romanian fixes after NLLB (Hristos, Evrei, obișnuiam să, next slide)
+  guard_llm_en_ro: false     # idea 13: a number / "not" / name NLLB got wrong in Romanian is translated again by Gemma
   domnul_lord: true          # idea 11: «domnul» with no name after it and a verb of speaking / prayer near is the Lord
   input_gain_target_db: -20   # its target speech level, dBFS (-30..-10, the meter's good band)
   language_mode: auto         # auto | ro-en | en-ro

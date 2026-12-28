@@ -108,9 +108,16 @@ def held_word_en(words: list[str]) -> bool:
     return last in _EN_DET or last in _EN_AUX or last in _EN_VERB or (last in _EN_ADJ and before in _EN_DET)
 
 
+_NAME_TO_COME = re.compile(r"\b(?:call|calls|called|name|names|named|gave)\s+(?:his|her|its|the\s+child'?s?)\s+name\.?\W*$|"
+                           r"\b(?:shall|will|to|must|should)\s+(?:call|name)\s+(?:him|her)\.?\W*$", re.I)
+
+
 def open_end_en(text: str) -> bool:
     """English whose full stop is the recogniser's, not the speaker's: the last word is an article or
-    a possessive ("…he had a.")."""
+    a possessive ("…he had a."); or the name is still to come ("he called his name." | "Jesus." → «i-a dat
+    numele de Iosif.», 2026-12-25)."""
+    if _NAME_TO_COME.search(text.strip()):
+        return True
     m = re.search(r"([\w']+)\.\W*$", text.strip())
     return bool(m) and m.group(1).lower() in _EN_DET - {"his", "its", "her"}   # "It is his."
 
@@ -120,7 +127,7 @@ def held_word(words: list[str], key: str = "ro") -> bool:
     a negation) or on an open end of idea 35."""
     if not words:
         return True
-    if key == "multi" and held_word_en(words):
+    if key == "multi" and (held_word_en(words) or _NAME_TO_COME.search(" ".join(words))):
         return True
     last = _fold(words[-1])
     if last in {_fold(w) for w in DANGLING} or last in NEGATION_END:

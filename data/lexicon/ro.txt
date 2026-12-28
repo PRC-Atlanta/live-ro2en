@@ -5211,6 +5211,8 @@ economie
 economiseste
 economul
 economului
+ecran
+ecrane
 ecron
 ecronitii
 ecronul
@@ -6800,12 +6802,14 @@ hainealbe
 hainei
 hainele
 hainelor
+haiti
 halah
 halchedon
 haldeei
 haldeeni
 haldeenii
 haldeenilor
+haldei
 haldeia
 haldeian
 haldeianul
@@ -7409,6 +7413,8 @@ iesimiel
 iesimot
 iesimotul
 iesisai
+iesle
+ieslea
 iesod
 iesohaia
 iesua
@@ -8581,6 +8587,7 @@ innoptase
 innozi
 innumele
 inoate
+inoim
 inorice
 inot
 inota
@@ -12192,6 +12199,7 @@ nevoiasului
 nevoie
 nevoile
 nevoilor
+nevoim
 nevoit
 nevoiti
 nevrand
@@ -12202,6 +12210,7 @@ nezguduita
 ni
 nibhaz
 nibsan
+nica
 nicaeri
 nicanor
 niceu
@@ -14572,6 +14581,7 @@ proslavi
 proslavit
 proslaviti
 prost
+prosternem
 prosteste
 prosti
 prostia
@@ -15185,6 +15195,7 @@ refaimitii
 refaimitilor
 refera
 refidim
+regal
 regatului
 reghem
 regio

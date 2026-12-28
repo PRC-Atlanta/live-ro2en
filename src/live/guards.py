@@ -24,6 +24,12 @@ that change a fact on screen, and both are cheap to check:
 answer ("Ne-ai mai dat o zi" -> "You have not given us", "ne mai trebuie fonduri" -> "we don't
 need any more funds"), and two false alarms cost 9-10 s ("a doua oară" = 2 against "a second
 time"; "nemântuite" with no "nu" against "not saved").
+
+2026-12-27: over all logs with a `guard` field the replaced answer had been the right one nearly as
+often as the wrong one (59 against 70). A number or "not" now counts as wrong only when nothing explains
+it: the other recogniser's transcript has it too (`alt`), it is not a number said otherwise ("secondly",
+"twice", "both"), not a verse number, not «nouă» = "to us", not "no matter how". A retry that reads worse
+than the first answer ("2 there is no.") never replaces it.
 """
 from __future__ import annotations
 
@@ -77,6 +83,14 @@ _MONTHS = set("january february march april june july august september october n
               "december".split())                     # "May" only capitalised (see _month)
 _BOTH = {"en": {"both"}, "ro": {"amândoi", "amândouă", "ambii", "ambele", "amandoi", "amandoua"}}
 _TOK = re.compile(r"\d+(?:[.,:]\d+)*|[^\W\d_]+(?:'[^\W\d_]+)?|[^\w\s]")
+# «nouă» is nine only when something is counted or numbered with it; anywhere else it is "to us" or "new"
+# («și nouă ceea ce Dumnezeu le-a dat», «explice nouă pământenii», «o viață nouă împreună cu Hristos»)
+_NINE_AFTER = set("""ani zile ore minute secunde luni săptămâni saptamani oameni persoane copii fii fiice frați frati
+surori familii capitole versete cărți carti lei dolari mii milioane sute ori bărbați barbati femei coruri puncte
+leproși leprosi daruri roade biserici țări tari state orașe orase mile kilometri metri grade procente locuri
+grupuri echipe tineri fete băieți baieti case cântări cantari lucruri motive pași pasi trupe""".split())
+_NINE_BEFORE = set("""ora orele ceasul capitolul capitolele versetul versetele psalmul numărul numarul nota pagina cu
+cei cele celor ceilalți ceilalti celelalte alți alte toți toți anul data""".split())
 _ROFUNC = set("că ce și să de la ne ni nu a ai au am este e sunt era îi îl le lor pe în cu din "
               "pentru prin dar iar sau".split())
 
@@ -129,10 +143,10 @@ def _word(toks, i, lang) -> tuple[int, str, bool] | None:
         if nxt in ("oară", "oara", "m", "l", "i", "ne", "te", "v", "s") and ordn[0] < 11:
             return None                                 # "a doua oară" / "a doua m-a întrebat": "again"
         return (*ordn, True)
-    if w == "nouă" and (not nxt or not nxt[0].isalpha() or nxt in _ROFUNC or prev in ("ne", "-")):
-        return None                                     # "ne-a spus nouă că": "to us", not nine
-    if w == "nouă" and prev in ("o", "una", "cea", "această", "aceasta", "acea", "mai", "foarte", "noua"):
-        return None                                     # "o nouă viață": a new life, not nine
+    if w == "nouă" and nxt not in _NINE_AFTER and not (nxt == "de" and i + 2 < len(toks)
+                                                       and toks[i + 2][0].lower() in _NINE_AFTER) \
+            and (prev not in _NINE_BEFORE or nxt in _ROFUNC - {"și", "la", "din", "cu", "pentru", "am", "avem"}):
+        return None                                     # "ne-a spus nouă că": "to us"; "o nouă viață": new
     if w in _RO:
         return (*_RO[w], False)
     return None
@@ -268,8 +282,11 @@ _NEG["ro"] |= {fold_diacritics(w) for w in _NEG["ro"]}
 _TAGS = {"ro": [re.compile(r"\bnu-i a[șs]a\b\s*\??", re.I),                    # nu-i așa (că)?
                 re.compile(r"\bnu(?: e| este)? a[șs]a\s*\?", re.I),                # nu e așa?
                 re.compile(r",\s*nu\s*\?", re.I),                              # e bine, nu?
-                re.compile(r"\bnu\b(?=(?:\W+\w+){0,4}?\W+dec[âa]t\b)", re.I)],  # nu ... decât = only
-         "en": [re.compile(r",?\s*\b(?:is|are|was|were|do|does|did|have|has|had|can|could|will|wo|"
+                # nu ... decât = only; «nu sunt mai grozav decât ei» is a comparison
+                re.compile(r"\bnu\b(?!(?:\W+\w+){1,4}?\W+mai\W+\w+\W+dec[âa]t\b)(?=(?:\W+\w+){0,4}?\W+dec[âa]t\b)",
+                           re.I)],
+         "en": [re.compile(r"\bno matter\b", re.I),                              # «oricât», «indiferent»
+                re.compile(r",?\s*\b(?:is|are|was|were|do|does|did|have|has|had|can|could|will|wo|"
                            r"would|should|must|ca|ai)n'?t\s+(?:it|he|she|they|we|you|i|there|that|"
                            r"this)\s*\?", re.I)]}                              # ..., isn't it?
 
@@ -278,7 +295,9 @@ _TAGS = {"ro": [re.compile(r"\bnu-i a[șs]a\b\s*\??", re.I),                    
 # not saved" in English, a "not" with no "nu". The recogniser also splits them ("ne mântuite").
 _NE_STEMS = ("mantui", "credincio", "pocai", "ascultat", "ascultato", "cunoscu", "vazu", "putincio",
              "drept", "fericit", "impac", "iertat", "botezat", "nascut", "facut", "spus", "stiut",
-             "lucrat", "atins", "intors", "convertit", "multumit", "maritat", "casatorit", "dorit")
+             "lucrat", "atins", "intors", "convertit", "multumit", "maritat", "casatorit", "dorit",
+             "curmat", "sfarsit", "incetat", "silit", "socotit", "schimbat", "obosit", "clintit", "prihanit",
+             "masurat", "pregatit", "implinit")
 # the attached form ("nemântuite"), or the recogniser's split one with a participle/adjective
 # ending ("ne mântuite") and not after "să" ("să ne mântuiască", "Dumnezeu ne mântuiește" are
 # the pronoun "us": a "not" in their translation is a real reversal)
@@ -298,23 +317,182 @@ def negated(text: str, lang: str) -> bool:
     t = fix_cedilla(text).replace("\u2019", "'")
     for pat in _TAGS[lang]:
         t = pat.sub(" ", t)
+    if lang == "ro":
+        t = re.sub(r"\b[Nn]\b(?!-)", " ", t)             # «botezați în N, în mare»: a stray letter, not «n-»
     for w in re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", t.lower()):
         if w in _NEG[lang] or (lang == "en" and w.endswith("n't")):
             return True
     return False
 
 
-# --- the guard ---------------------------------------------------------------------------------
-def mismatches(src: str, out: str, lang: str, tgt: str) -> dict:
-    """What differs between a source phrase and its translation (empty: nothing)."""
-    issues = {}
+# --- a number or a "not" said otherwise ---------------------------------------------------------
+# Found by replaying every logged guard retry (2026-12-28): each of these flagged a right answer.
+_EN_OTHERWISE = {"secondly": 2, "second": 2, "twice": 2, "twofold": 2, "double": 2, "doubly": 2, "both": 2,
+                 "couple": 2, "thirdly": 3, "threefold": 3, "thrice": 3, "triple": 3, "fourthly": 4,
+                 "fourfold": 4, "fifthly": 5, "half": 30, "quarter": 15}
+_BOTH_COUNTED = re.compile(r"\b(?:both of|(?:you|them|us|we|they|are|were)(?: \w+)? both)\b", re.I)
+_YOU_AND_I = re.compile(r"\b(?:you and (?:i|me)|me and you|he and i|she and i)\b", re.I)
+_NEXT_DAY = re.compile(r"\b(?:the )?(?:next|following) (?:day|night|morning|evening)\b", re.I)
+# a verse number alone: «23-2 Isus i-a zis», «cu 18, Nimeni…», «Amin. 15. Glorie», «versetul 21»; the English
+# often leaves it out, which loses nothing. With its book («din Hagai 2 cu 3») it still counts.
+_VERSE_NO = re.compile(r"(?:^|(?<=[.!?:]))\W*(?:cu\s+)?(\d{1,3})(?:\s*[-–:,]\s*(\d{1,3}))?"
+                       r"(?=\s*[.,:;]|\s+[A-ZĂÂÎȘȚ])|\bversetele?u?l?e?\s+(\d{1,3})\b", re.U)
+# «doi n-are» (two people): a small number word with nothing counted after it
+_NO_NOUN = set("""n nu are am ai a au e este sunt să sa că ca și si sau dar iar ci dacă daca când cand unde care ce
+se s îi ii îl il îmi imi îți iti ne vă va le mă ma te mai doar numai nici""".split())
+_NUMBER_LEAD = set("""ora orele la capitolul capitolele versetul versetele psalmul numărul numarul punctul strofa
+cu din pe până pana între intre peste doar numai toți toti cei cele celor""".split())
+
+
+def _covers(text: str, alt: str) -> bool:
+    """The other transcript is of these words (at least half of them), not noise or another language."""
+    ws = [fold_diacritics(w) for w in re.findall(r"[^\W\d_]{3,}", fix_cedilla(text).lower())]
+    other = {fold_diacritics(w)[:4] for w in re.findall(r"[^\W\d_]{3,}", fix_cedilla(alt or "").lower())}
+    return len(ws) >= 2 and 2 * sum(w[:4] in other for w in ws) >= len(ws)
+
+
+def _same_stretch(text: str, alt: str) -> str:
+    """The other transcript from the first word it shares with this piece on: it often starts with the end
+    of the piece before («nu le imaginăm. | Noi ne pregătim…»), whose «nu» says nothing about this one."""
+    first = [fold_diacritics(w)[:4] for w in re.findall(r"[^\W\d_]{3,}", fix_cedilla(text).lower())][:3]
+    for m in re.finditer(r"[^\W\d_]{3,}", fix_cedilla(alt or "").lower()):
+        if fold_diacritics(m.group(0))[:4] in first:
+            head = re.search(r"[^.?!]*$", alt[:m.start()]).group(0)      # «Nu doar că» of the same sentence stays
+            return head + alt[m.start():]
+    return ""
+
+
+def _loose_numbers(src: str) -> set[int]:
+    """Values of a Romanian piece that prove nothing when the English lacks them."""
+    out: set[int] = set()
+    for m in _VERSE_NO.finditer(src):
+        out |= {int(x) for x in m.groups() if x}
+    if re.search(r"\bochii\s+(?:în|in)\s+patru\b", src, re.I):
+        out.add(4)                                      # "keep your eyes wide open"
+    toks = _toks(src)
+    for i in range(len(toks)):
+        w = _word(toks, i, "ro")
+        if not w or w[1] != "unit" or w[2] or w[0] < 2:
+            continue
+        prev = toks[i - 1][0].lower() if i else ""
+        nxt = toks[i + 1][0].lower() if i + 1 < len(toks) else ""
+        if (not nxt or not nxt[0].isalnum() or nxt in _NO_NOUN) and prev not in _NUMBER_LEAD:
+            out.add(w[0])
+    return out
+
+
+def _number_diff(src: str, out: str, lang: str, tgt: str, alt: str = "") -> tuple[set[int], set[int]]:
+    """(values the translation lost, values it added), without those said otherwise."""
     a, b = numbers(src, lang), numbers(out, tgt)
-    if a != b:
-        issues["numbers"] = {"source": sorted(a), "translation": sorted(b)}
+    lost, added = a - b, b - a
+    if not lost and not added:
+        return lost, added
+    en, ro = (out, src) if lang == "ro" else (src, out)
+    of_en, of_ro = (added, lost) if lang == "ro" else (lost, added)      # only in the English / the Romanian
+    low, rlow = en.lower(), fix_cedilla(ro).lower()
+    of_ro -= {v for w, v in _EN_OTHERWISE.items() if re.search(rf"\b{w}\b", low)}
+    if 2 in of_ro and (_YOU_AND_I.search(en) or _NEXT_DAY.search(en)):
+        of_ro.discard(2)                                # «noi doi», «a doua zi»
+    if 2 in of_en and "both" in low and not _BOTH_COUNTED.search(en) \
+            and 2 not in {r["value"] for r in _runs(en, "en")}:
+        of_en.discard(2)                                # «atât … cât și», «și … și»
+    if 7 in of_en and re.search(r"\b24/7\b", en) and "24" in ro:
+        of_en.discard(7)
+    if re.search(r"\bzeci\b", rlow):
+        of_en.discard(12)                               # «câteva zeci»: "several dozen"
+    if re.search(r"\bjum[ăa]tate\b", rlow):
+        of_en.discard(30)
+    if re.search(r"\bsfert\b", rlow):
+        of_en.discard(15)
+    if re.search(r"\bp\.?\s?m\b", low):               # 3:30 PM: «15:30»
+        for h in [h for h in of_en if h < 12 and h + 12 in of_ro]:
+            of_en.discard(h)
+            of_ro.discard(h + 12)
+    if lang == "ro" and lost:
+        lost -= _loose_numbers(src)
+        if lost and _covers(src, alt):                  # «o mie viitoare» where the other one heard «mânie»
+            lost &= numbers(alt, "ro") | {int(x) for x in re.findall(r"\d+", alt)}
+    return lost, added
+
+
+# English that says a Romanian «nu» without "not", and the other way round
+_EN_UNABLE = re.compile(r"\b(?:unable|fail(?:s|ed|ing)?\s+to|impossible|refus(?:e|es|ed|ing)|disagree\w*|"
+                        r"without|of your own free will)\b", re.I)
+_RO_WITHOUT = re.compile(r"\bf[ăa]r[ăa]\b", re.I)
+_ESCAPES = re.compile(r"\b(?:îmi|imi|mi-a|ne|ne-a|i-a|îi)\s+sc[ăa]p(?:ă|a|at)\b.{0,12}\b(?:numele|cuvântul|titlul|acum)\b"
+                      r"|\bam\s+uitat\b", re.I)
+_CANT_REMEMBER = re.compile(r"\b(?:can't|cannot|can not|don't|do not|couldn't)\s+(?:quite\s+)?(?:remember|recall)\b", re.I)
+_ONLY = re.compile(r"\b(?:nothing|no one|nobody|none|no other)\b[^.?!;]{0,40}?\b(?:but|except|than)\b|"
+                   r"(?:\bnot|\bnever|\bcannot|n't)\b[^.?!;]{0,60}?\b(?:except|other than|otherwise than|but only|than)\b",
+                   re.I)
+
+
+# 2026-12-27, 18:44:23: «nu stăm în fața unui zid… nu avem un mijlocitor între noi și Dumnezeu, Domnul Isus
+# Hristos» → "we do not have an intercessor". Checked on the recording: «nu avem» with no pause after «nu», a
+# rhetorical "do we not have…"; the sentence names Him, so we have one. (Heb 4:15 «nu avem un Mare Preot care
+# să n-aibă milă» is the verse's own double negative.)
+_WE_HAVE_HIM = re.compile(r"\bnu\s+avem\s+(?:noi\s+)?(un\s+)?(mijlocitor|m[âa]ntuitor|mare\s+preot|avocat|ap[ăa]r[ăa]tor)\b"
+                          r"(?!\s+(?:care\s+s[ăa]\s+n|alt|dec[âa]t))(?=[^.?!]*\b(?:Isus|Iisus|Hristos|Cristos)\b)", re.I)
+
+
+def _negation_explained(src: str, out: str, lang: str, src_not: bool, alt: str = "") -> bool:
+    """A "not" on one side only that is no reversal: said with other words, or a «nu» the other recogniser
+    did not hear in the same words (its transcript has the sense the translation has)."""
+    en, ro = (out, src) if lang == "ro" else (src, out)
+    en = en.replace("\u2019", "'")
+    ro_not = src_not if lang == "ro" else not src_not
+    if ro_not and _WE_HAVE_HIM.search(ro):
+        return True
+    if ro_not:
+        if _EN_UNABLE.search(en) or (_RO_WITHOUT.search(ro) and not negated(re.sub(
+                r"\bf[ăa]r[ăa]\b(?:\W+\w+){0,3}?\W+n(?:iciun|icio|ici|imic|imeni)\b", " ", ro, flags=re.I), "ro")):
+            return True
+    else:
+        if _RO_WITHOUT.search(ro):                      # "not knowing the answer": «fără să știe»
+            return True
+        if _ESCAPES.search(ro) and not negated(_CANT_REMEMBER.sub(" ", en), "en"):
+            return True
+        if re.search(r"\bdec[âa]t\b", ro, re.I) and not negated(_ONLY.sub(" ", en), "en"):
+            return True                                 # «nu … decât»: "nothing but", "not … except"
+    if lang != "ro" or not _covers(src, alt):
+        return False
+    return negated(alt if src_not else _same_stretch(src, alt), "ro") != src_not
+
+
+_CLAUSE_RO = re.compile(r"[,;:.!?]|\b(?:ce|care|că|dar|iar|ci|pentru|fiindcă|dacă|când|unde|cum|să)\b", re.I)
+_CLAUSE_EN = re.compile(r"[,;:.!?]|\b(?:what|that|which|who|but|because|for|if|when|where|how|to)\b", re.I)
+
+
+def reversed_clause(src: str, out: str) -> bool:
+    """«Ne e frică de ce nu înțelegem.» → "We are not afraid of what we do not understand.": both say
+    "not", but the first clause of the Romanian does not (2026-12-27; «ne» read as «nu»)."""
+    x, y = _CLAUSE_RO.split(fix_cedilla(src).strip(), maxsplit=1), _CLAUSE_EN.split(out.strip(), maxsplit=1)
+    if len(x) < 2 or len(y) < 2 or not re.match(r"\W*(?:ne|ni)\b", x[0], re.I) or len(x[0].split()) < 3:
+        return False
+
+    def count(s, lang):
+        for pat in _TAGS[lang]:
+            s = pat.sub(" ", s.replace("\u2019", "'"))
+        return sum(w in _NEG[lang] or (lang == "en" and w.endswith("n't"))
+                   for w in re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", s.lower()))
+    return not negated(x[0], "ro") and negated(y[0], "en") and count(out, "en") > count(src, "ro")
+
+
+# --- the guard ---------------------------------------------------------------------------------
+def mismatches(src: str, out: str, lang: str, tgt: str, alt: str = "") -> dict:
+    """What differs between a source phrase and its translation (empty: nothing). `alt`: the other
+    recogniser's transcript of the same audio."""
+    issues = {}
+    lost, added = _number_diff(src, out, lang, tgt, alt)
+    if lost or added:
+        issues["numbers"] = {"source": sorted(numbers(src, lang)), "translation": sorted(numbers(out, tgt))}
     if lang == "ro" and tgt == "en" and invented_god(src, out):
         issues["god"] = True
+    if lang == "ro" and tgt == "en" and _ASKS_PRAYER.search(src) and not _PRAY_EN.search(out):
+        issues["pray"] = True                               # «să se roage» → "must be careful" (2026-12-27)
     na, nb = negated(src, lang), negated(out, tgt)
-    if na != nb and not ambiguous_negation(src if lang == "ro" else out, "ro"):
+    if na != nb and not ambiguous_negation(src if lang == "ro" else out, "ro") \
+            and not _negation_explained(src, out, lang, na, alt):
         issues["negation"] = {"source": na, "translation": nb}
         if na and lang == "ro" and tgt == "en" and tag_only(out):
             issues["negation"]["tag"] = True            # "I defeated them…, didn't I?" for «n-a învins…, nu?»
@@ -322,6 +500,8 @@ def mismatches(src: str, out: str, lang: str, tgt: str) -> dict:
             issues["negation"]["initial"] = s           # «N-am fost în gândul meu» → "I was in my thoughts"
     elif na and nb and lang == "ro" and tgt == "en" and (q := question_for_statement(src, out)):
         issues["negation"] = {"source": True, "translation": "question", "sentence": q}
+    elif na and nb and lang == "ro" and tgt == "en" and reversed_clause(src, out):
+        issues["negation"] = {"source": False, "translation": True, "clause": True}
     elif na and nb:
         # both say "not" somewhere, but one sentence lost its own: «n-are valoare. Soția a murit, n-a
         # putut…» → "have value. His wife died, and he couldn't…" (2026-11-08 evening, idea 35).
@@ -330,7 +510,8 @@ def mismatches(src: str, out: str, lang: str, tgt: str) -> dict:
         if len(sa) == len(sb) > 1:
             for x, y in zip(sa, sb):
                 nx, ny = negated(x, lang), negated(y, tgt)
-                if nx != ny and not ambiguous_negation(x if lang == "ro" else y, "ro"):
+                if nx != ny and not ambiguous_negation(x if lang == "ro" else y, "ro") \
+                        and not _negation_explained(x, y, lang, nx, alt):
                     issues["negation"] = {"source": nx, "translation": ny, "sentence": x}
                     break
     return issues
@@ -381,13 +562,19 @@ def _sentences(text: str) -> list[str]:
 # --- Romanian left in the English caption (idea 40) -----------------------------------------------
 # «slăviți să fie Domnul Amin.» → "praise be to Domnul Amin." (2026-12-06 evening, the sermon's last line)
 _LEFT = {"domnul": "the Lord", "domnului": "the Lord", "doamne": "Lord", "dumnezeu": "God", "dumnezeului": "God",
-         "isus": "Jesus", "hristos": "Christ", "amin": "Amen"}
-_LEFT_RE = re.compile(r"\b(?P<the>the\s+)?(?P<w>Domnul|Domnului|Doamne|Dumnezeu|Dumnezeului|Isus|Hristos|Amin)\b")
+         "isus": "Jesus", "hristos": "Christ", "amin": "Amen",
+         # "through grace, through har": «prin grație, prin har», where the glossary's "har = grace" was in the
+         # prompt but "grace" was already taken by «grație» (2026-12-27; "this har of God", 12-20)
+         "har": "grace", "harul": "the grace", "harului": "grace"}
+_LEFT_RE = re.compile(r"\b(?P<the>the\s+)?(?P<w>Domnul|Domnului|Doamne|Dumnezeu|Dumnezeului|Isus|Hristos|Amin|[Hh]ar(?:ul(?:ui)?)?)\b")
+_SPUN = re.compile(r"^\W*[Ss]pun\b,?\s*(?=\S)")
 
 
 def romanian_words_left(out: str, src: str) -> str:
     """The God words the translator left in Romanian, in English. A surname after «Domnul» (Mr. …) or a
     word the Romanian does not have stays."""
+    if _SPUN.match(out) and re.match(r"\W*spun\b", src, re.I):      # «predicatorii… | spun, acesta este…»: "spun, this
+        out = _SPUN.sub("they say, ", out)                        # is": an English word too, so not caught (2026-12-27)
     if not _LEFT_RE.search(out):
         return out
     o = re.sub(r"\b(Domnul|Dumnezeu|Isus|Hristos),?\s+Amin\b", r"\1. Amin", out)
@@ -400,6 +587,10 @@ def romanian_words_left(out: str, src: str) -> str:
                 and not re.match(r"\s+(?:Isus|Hristos|Dumnezeu|Jesus|Christ|God|Amin|Amen)\b", o[m.end():]):
             return m.group(0)
         new = _LEFT[w.lower()]
+        if w.lower() == "harul" and (m.group("the") or re.search(r"\b(?:this|that|his|your|my|our|their)\s+$", o[:m.start()], re.I)):
+            new = f"{m.group('the') or ''}grace"
+        elif w.lower() == "har" and m.group("the"):
+            new = "the grace"
         start = not o[:m.start()].strip() or re.search(r"[.!?]\s*$", o[:m.start()])
         return new[:1].upper() + new[1:] if start else new
     return _LEFT_RE.sub(sub, o)
@@ -449,6 +640,22 @@ _LORD_VOCATIVE = re.compile(r"\b(?:te\s+rugăm|te\s+rog|îți\s+mulțumim|îți\
 _PRAY_SIR = re.compile(r"\b([Ww]e|I)\s+pray,?\s+sir\b")
 
 
+_GENTLEMAN = re.compile(r"\b(the\s+)?gentlem[ae]n(['’]s?)?(?!\s+(?:and\s+ladies|from|named|who))", re.I)
+
+
+def bare_lord(out: str, src: str) -> str:
+    """"The advice of the gentleman" for «Sfatul Domnului», "thank the gentleman" for «să-i mulțumim
+    Domnului» (4 lines in three weeks to 2026-12-27): a bare capital «Domnul / Domnului» is the Lord."""
+    if not _GENTLEMAN.search(out) or _DOMNUL_MAN.search(src) or not re.search(r"\bDomnul(?:ui)?\b", src) \
+            or re.search(r"\b[Dd]omn(?:i|ii|ilor|ule)\b", src):
+        return out
+
+    def sub(m):
+        the = "The" if m.group(0)[:1].isupper() else "the"
+        return f"{the} Lord" + ("'s" if m.group(2) else "")
+    return _GENTLEMAN.sub(sub, out)
+
+
 def lord_sir(out: str, src: str) -> str:
     """"I pray, sir" where the Romanian prays to the Lord (idea 11)."""
     if re.search(r"\bdomnule\b", src, re.I) or not re.search(r"\bDomnul(?:ui)?\b", src):
@@ -486,10 +693,24 @@ def lord_domnul(text: str, prev: str = "", info: dict | None = None) -> str:
     return fixed
 
 
+# «da, dar n-ai vrea să treci la viață din belșug.» (2026-12-27, a full stop for the "?") → "you wouldn't want to
+# move into a life of abundance": after dar / da / și / oare, or with «tu», it invites. A bare «N-ai vrea să faci
+# parte din Laodiceea» stays a statement (2026-11-15, question_for_statement).
+_INVITES = re.compile(r"(?:\b(?:dar|da|și|oare)\b[\s,]+(?:n-a(?:i|ți)\s+vrea|nu\s+(?:ți|v)-ar\s+plăcea|nu\s+vr(?:ei|eți))\s+(?:și\s+)?(?:tu\s+)?"
+                      r"(?:să|ca)\b|\bn-a(?:i|ți)\s+vrea\s+(?:și\s+)?(?:tu|voi)\s+să\b)[^.?!]*", re.I)
 _NUI_ASA = re.compile(r"\bnu-i a[șs]a\s+c[ăa]\b|\bnu\s+e(?:ste)?\s+a[șs]a\s+c[ăa]\b", re.I)
 
 
-def notes(text: str, lang: str) -> list[str]:
+_NATIVITY = re.compile(r"\b(?:Betleem\w*|iesle\w*|ciobani\w*|magi\w*|turm\w*|oștir\w*\s+cerească|Crăciun\w*|colind\w*|staul\w*|"
+                       r"prunc\w*|naștere\w*|îngeri\w*|îngerul|vestea\s+bun\w*)\b", re.I)
+_SHEPHERDS = re.compile(r"\bpăstori(?:i|lor)?\b", re.I)
+_EMANUEL = re.compile(r"\bEmm?anuel\b(?=.*\b(?:Hristos|Dumnezeu|Isus|tălm[ăa]cit)\b)|\b(?:Hristos|Isus|Dumnezeu|numele)\b.*\bEmm?anuel\b", re.S)
+_USE_IT = re.compile(r"\b(?:cer\w*|dă-n\w*|dea|darul?|bani\w*|timpul?|lucr\w*)\b.*\bsă-l\s+folosi\w*", re.I | re.S)
+_ASKS_PRAYER = re.compile(r"\bse\s+roag[ăe]\b", re.I)
+_PRAY_EN = re.compile(r"\b(?:pray|prayer|praying|prays|prayed|prayers|ask|asks|asking|asked|plead\w*|beg\w*|interced\w*|implor\w*|beseech\w*)\b", re.I)
+
+
+def notes(text: str, lang: str, prev: str = "") -> list[str]:
     """Short warnings that go into the translator's prompt for this piece (RO→EN): Gemma read a
     bare "mai" as "nu mai" (no longer) twice on 2026-10-25, and "nu-i așa că …?" as a negation."""
     if lang != "ro":
@@ -512,6 +733,18 @@ def notes(text: str, lang: str) -> list[str]:
             out.append("«" + x.strip() + "» is a rhetorical question, \"Don't you want …?\" (\"Don't you want those who "
                        "left to come back?\"), also without a question mark: keep it a question.")
             break
+    if m := _INVITES.search(t):
+        out.append("«" + m.group(0).strip(" ,") + "» is a question that invites: \"wouldn't you like to …?\", also "
+                   "without a question mark; never \"you wouldn't want to\".")
+    if _WE_HAVE_HIM.search(t):
+        out.append("«nu avem un …» is rhetorical here: the sentence names Christ, so we have Him. Write \"we have a "
+                   "…\", never \"we do not have\".")
+    if _SHEPHERDS.search(t) and _NATIVITY.search(f"{prev} {t}"):
+        out.append("«păstorii» here are the shepherds of the Christmas story, never pastors.")
+    if _EMANUEL.search(t):
+        out.append("«Emanuel» here is the title of Christ: Immanuel.")
+    if _USE_IT.search(t):
+        out.append("«să-l folosim» is about the thing asked for or given: use it, never use Him.")
     if _NUI_ASA.search(t):
         out.append("«nu-i așa că …?» means «isn't it true that …?»: keep it a question, it is not a "
                    "negation.")
@@ -544,6 +777,9 @@ def _note(issues: dict, src: str, lang: str) -> str:
     if neg is not None and neg.get("translation") == "question":
         parts.append("The source is a statement, not a question: «N-ai vrea să …» means \"You would not want "
                      "to …\". Write a statement with not; do not turn it into a question.")
+    elif neg is not None and neg.get("clause"):
+        parts.append("Only the second part of the source is negative. In the first part «ne» means \"us / we\", it is "
+                     "not a negation («ne e frică» = we are afraid): write no \"not\" there.")
     elif neg is not None and neg.get("tag"):
         parts.append("The main verb of the source is negative («n-a învins» = did not win): put not in the "
                      "main clause. The «nu?» at the end only means \"right?\".")
@@ -557,6 +793,8 @@ def _note(issues: dict, src: str, lang: str) -> str:
     if issues.get("god"):
         parts.append("The source does not name God: do not add God, the Lord, Jesus or Christ; translate only "
                      "the words that are there.")
+    if issues.get("pray"):
+        parts.append("«se roagă / să se roage» means to pray: the English must say pray.")
     if issues.get("names"):
         parts.append("The source names no one (" + ", ".join(issues["names"]) + " is not in it): «fratele» "
                      "alone is \"the brother\", «sora» alone \"the sister\". Do not add a name.")
@@ -580,27 +818,54 @@ def _fallback_may_fix(issues: dict) -> bool:
     otherwise; NLLB put it back as "It does not greet you" and "Holy shit, let's not…" (bench on
     the corrected sermons, 2026-10-26), so Gemma's answer stays."""
     neg = issues.get("negation") or {}
-    return "numbers" in issues or _invented_not(issues) or bool(neg.get("tag")) or bool(neg.get("initial"))
+    return "people" in issues or "numbers" in issues or _invented_not(issues) or bool(neg.get("tag")) or bool(neg.get("initial"))
+
+
+_BAD_DIGIT = re.compile(r"(?<![\d:.,])\b(\d+)\s+(?:there|what|that|which|give|gives|of the|is|are|the|this|and what)\b", re.I)
+
+
+def worse(again: str, first: str, src: str) -> bool:
+    """A retry that is no better than the answer it would replace: it ends on a digit, or has one standing
+    where no number can («… into confrontation, 2 there is no.», "and 9 what God has given them",
+    "life 9 with Christ"), and the first answer did not. The retry's source has its numbers as digits."""
+    def bad(s):
+        for m in _BAD_DIGIT.finditer(s):
+            before = s[:m.start()].rstrip().rsplit(" ", 1)[-1].lower()
+            if before.strip(",") not in ("verse", "verses", "chapter", "at", "until", "to", "in", "psalm", "through", "and") \
+                    or before.endswith(","):
+                return True
+        tail = re.search(r"(\w+)?\W*\b(\d+)\W*$", s)
+        if tail and not re.search(r"\d\W*$", src) and (tail.group(1) or "").lower() not in (
+                "verse", "verses", "chapter", "psalm", "at", "until", "to", "than", "number", "and"):
+            return True
+        return "(ly)" in s
+    return bad(again) and not bad(first)
 
 
 def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None, names=None, prev: str = "",
-          common=frozenset()) -> tuple[str, dict]:
+          common=frozenset(), alt: str = "") -> tuple[str, dict]:
     """Compare numbers and negations of `src` and its translation `out`. On a mismatch,
     translate again: (1) without context, number words as digits; (2) the same with a note
     naming the problem (Gemma); (3) with `fallback` (NLLB: literal), only for numbers or a
     "not" the translation invented. The first version that matches is kept. If none does, an
     invented "not" takes the fallback's version (never the reversed meaning of the first),
     anything else the first. Returns (translation, log fields): {} when all agreed, else {"guard": {"issues",
-    "kept": "first"|"retry"|"note"|"fallback", "first"|"retry"|"tries"}}."""
+    "kept": "first"|"retry"|"note"|"fallback", "first"|"retry"|"tries"}}.
+    `alt`: the other recogniser's transcript; a number or "not" it did not hear is no reason to retry."""
     if not out.strip() or re.findall(r"\w+", src.lower()) == re.findall(r"\w+", out.lower()):
         return out, {}                                  # nothing, or the source echoed (a quote)
 
     def find(o):
-        iss = mismatches(src, o, lang, tgt)
+        iss = mismatches(src, o, lang, tgt, alt)
         if names and lang == "ro" and tgt == "en":      # idea 39: a saved name nobody said
             bad = invented_names(src, o, names, prev, common)
             if bad:
                 iss["names"] = bad
+        if lang == "en" and tgt == "ro":                # idea 13: «Iosif» where the English named no one
+            import en_ro
+            bad = en_ro.added_people(src, o, prev)
+            if bad:
+                iss["people"] = bad
         return iss
     issues = find(out)
     if not issues:
@@ -617,6 +882,9 @@ def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None
             rec.setdefault("error", rec["errors"][name])
             return None
         tries[name] = again
+        if again and "numbers" in issues and worse(again, out, src):
+            rec.setdefault("worse", []).append(name)
+            return None
         return again if again and not find(again) else None
 
     # a translator without context (NLLB) gives the same answer to the same text: no point asking
@@ -625,8 +893,10 @@ def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None
     if got is None and ("negation" in issues or "god" in issues or "names" in issues) and _takes_note(tr, lang, tgt):   # numbers alone: often a false alarm
         got = attempt("note", lambda: _retranslate(tr, text, lang, tgt, gloss, note=_note(issues, src, lang)))
     if got is None and fallback is not None and fallback is not getattr(tr, "trs", {}).get((lang, tgt), tr) \
-            and _fallback_may_fix(issues):
-        got = attempt("fallback", lambda: fallback.translate(text, lang, tgt, gloss))
+            and (_fallback_may_fix(issues) or lang == "en"):
+        # a fallback with a context of its own (Gemma for English → Romanian) keeps it
+        got = attempt("fallback", lambda: _retranslate(fallback, text, lang, tgt, gloss) if hasattr(fallback, "context")
+                      else fallback.translate(text, lang, tgt, gloss))
     if got is not None:
         name = next(k for k, v in tries.items() if v == got)
         rec.update(kept=name, first=out)
@@ -634,7 +904,7 @@ def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None
             rec["tries"] = tries
         return got, {"guard": rec}
     if _invented_not(issues) and tries.get("fallback") and \
-            "negation" not in mismatches(src, tries["fallback"], lang, tgt):
+            "negation" not in mismatches(src, tries["fallback"], lang, tgt, alt):
         rec.update(kept="fallback", first=out, tries=tries, unresolved=True)
         return tries["fallback"], {"guard": rec}
     if "names" in issues:                               # still a name nobody said: it goes
@@ -666,6 +936,55 @@ def split_ne(text: str, known: set[str] = frozenset()) -> str:
             return m.group(0)
         return "-ne " + rest
     return _GLUED_NE.sub(fix, text)
+
+
+_NOTHING_THEN = re.compile(r"(^|[.!?,;]\s*)(nimic|nimeni)\s+(?=(?:au|a|am|ați|ai|s-au|s-a|ne-au|ne-a|le-au|i-au)\b)", re.I)
+
+
+def split_nothing(ro: str, alt: str) -> str:
+    """«nimic au confiscat tot» where the other recogniser wrote «nimic. Au confiscat tot.»: two sentences;
+    as one it came out "they confiscated nothing" (2026-12-27)."""
+    def fix(m):
+        if not re.search(rf"\b{m.group(2)}\s*[.!?]", alt or "", re.I):
+            return m.group(0)
+        return f"{m.group(1)}{m.group(2)}. \0"
+    out = _NOTHING_THEN.sub(fix, ro)
+    return re.sub("\0(.)", lambda m: m.group(1).upper(), out)
+
+
+_SMALL_WORD = re.compile(r"\b(doi|două|trei|patru|cinci|șase|șapte|opt|nouă|zece|mie)\b", re.I)
+
+
+def number_or_word(ro: str, alt: str, known=frozenset()) -> tuple[str, list]:
+    """«Există o mie prezentă aici» where the other recogniser heard «mânie» (wrath) → "1,000 present here"
+    (2026-12-24): a number word that is a real, longer word there, with the same first and last letters and
+    its own letters in order, between the same neighbours. Returns (text, [(heard, fixed)])."""
+    if not alt:
+        return ro, []
+    said, other, fixes = _toks(ro), _toks(alt), []
+
+    def inside(a, b):
+        it = iter(b)
+        return all(c in it for c in a)
+
+    def key(tok):
+        return fold_diacritics(tok[0].lower())
+    for i in range(len(said) - 1, -1, -1):
+        w, x, y = said[i]
+        if not _SMALL_WORD.fullmatch(w):
+            continue
+        near = {key(t) for t in (said[max(0, i - 1):i] + said[i + 1:i + 2]) if t[0][0].isalpha()}
+        for j, (v, _, _) in enumerate(other):
+            fv, fw = fold_diacritics(v.lower()), fold_diacritics(w.lower())
+            if not (len(fw) < len(fv) <= len(fw) + 3 and fv[0] == fw[0] and fv[-1] == fw[-1] and inside(fw, fv)) \
+                    or fv not in known or _word(other, j, "ro"):
+                continue
+            around = {key(t) for t in other[max(0, j - 1):j] + other[j + 1:j + 2]}
+            if near & around and not any(key(t) == fw for t in other):
+                ro = ro[:x] + v.lower() + ro[y:]
+                fixes.append((w, v.lower()))
+                break
+    return ro, fixes
 
 
 # --- numbers the recogniser mangles ------------------------------------------------------------
