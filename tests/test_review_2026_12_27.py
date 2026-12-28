@@ -164,3 +164,34 @@ def test_one_word_replies_have_a_fixed_table(en, ro):
 def test_what_nllb_adds_to_a_reply_goes(en, nllb, ro):
     import en_ro
     assert en_ro.drop_added(en, nllb) == ro
+
+
+def test_to_not_is_said_as_not_to():
+    import en_ro
+    assert en_ro.before("The purpose is to not have God take part.") == "The purpose is not to have God take part."
+    assert en_ro.before("He came to not only save.") == "He came to not only save."
+
+
+def test_the_name_after_called_his_name_waits():
+    import sentences
+    assert sentences.open_end_en("And he called his name.") and sentences.open_end_en("you shall call him.")
+    assert sentences.held_word("and he called his name".split(), "multi")
+    assert not sentences.open_end_en("They called on his mercy.") and not sentences.open_end_en("I called him.")
+
+
+def test_a_bible_person_the_english_did_not_name():
+    import en_ro
+    assert en_ro.added_people("he called his name.", "i-a dat numele de Iosif.") == ["Iosif"]
+    assert en_ro.added_people("he called his name.", "i-a dat numele de Iosif.", "Joseph woke up") == []
+    assert en_ro.added_people("He saved us.", "Isus ne-a mântuit.") == []
+
+
+def test_a_flagged_english_line_is_translated_again_by_the_llm():
+    nllb = Tr()
+    del nllb.context
+    nllb.takes_note = False
+    llm = Tr("El nu a venit.")
+    llm.context = ["kept"]
+    out, info = guards.check(nllb, "He did not come.", "El a venit.", "en", "ro", fallback=llm)
+    assert out == "El nu a venit." and info["guard"]["kept"] == "fallback" and llm.context == ["kept"]
+    assert guards.check(nllb, "He did not come.", "El a venit.", "en", "ro")[0] == "El a venit."

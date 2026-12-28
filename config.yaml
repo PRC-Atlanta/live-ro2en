@@ -49,6 +49,7 @@ live:
   lang_min_db: -40           # idea 37: speech quieter than this (dBFS) never switches the captions to English
   other_language_drop: true  # idea 37: a piece in neither Romanian nor English (Spanish) is not captioned
   glossary_en_ro: true       # idea 13: English → Romanian fixes after NLLB (Hristos, Evrei, obișnuiam să, next slide)
+  guard_llm_en_ro: false     # idea 13: a number / "not" / name NLLB got wrong in Romanian is translated again by Gemma
   domnul_lord: true          # idea 11: «domnul» with no name after it and a verb of speaking / prayer near is the Lord
   input_gain_target_db: -20   # its target speech level, dBFS (-30..-10, the meter's good band)
   language_mode: auto         # auto | ro-en | en-ro

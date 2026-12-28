@@ -773,7 +773,7 @@ def _fallback_may_fix(issues: dict) -> bool:
     otherwise; NLLB put it back as "It does not greet you" and "Holy shit, let's not…" (bench on
     the corrected sermons, 2026-10-26), so Gemma's answer stays."""
     neg = issues.get("negation") or {}
-    return "numbers" in issues or _invented_not(issues) or bool(neg.get("tag")) or bool(neg.get("initial"))
+    return "people" in issues or "numbers" in issues or _invented_not(issues) or bool(neg.get("tag")) or bool(neg.get("initial"))
 
 
 _BAD_DIGIT = re.compile(r"(?<![\d:.,])\b(\d+)\s+(?:there|what|that|which|give|gives|of the|is|are|the|this|and what)\b", re.I)
@@ -816,6 +816,11 @@ def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None
             bad = invented_names(src, o, names, prev, common)
             if bad:
                 iss["names"] = bad
+        if lang == "en" and tgt == "ro":                # idea 13: «Iosif» where the English named no one
+            import en_ro
+            bad = en_ro.added_people(src, o, prev)
+            if bad:
+                iss["people"] = bad
         return iss
     issues = find(out)
     if not issues:
@@ -843,8 +848,10 @@ def check(tr, src: str, out: str, lang: str, tgt: str, gloss=None, fallback=None
     if got is None and ("negation" in issues or "god" in issues or "names" in issues) and _takes_note(tr, lang, tgt):   # numbers alone: often a false alarm
         got = attempt("note", lambda: _retranslate(tr, text, lang, tgt, gloss, note=_note(issues, src, lang)))
     if got is None and fallback is not None and fallback is not getattr(tr, "trs", {}).get((lang, tgt), tr) \
-            and _fallback_may_fix(issues):
-        got = attempt("fallback", lambda: fallback.translate(text, lang, tgt, gloss))
+            and (_fallback_may_fix(issues) or lang == "en"):
+        # a fallback with a context of its own (Gemma for English → Romanian) keeps it
+        got = attempt("fallback", lambda: _retranslate(fallback, text, lang, tgt, gloss) if hasattr(fallback, "context")
+                      else fallback.translate(text, lang, tgt, gloss))
     if got is not None:
         name = next(k for k, v in tries.items() if v == got)
         rec.update(kept=name, first=out)

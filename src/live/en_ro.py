@@ -161,6 +161,24 @@ def drop_added(src: str, out: str) -> str:
     return o
 
 
+def added_people(src: str, out: str, prev: str = "") -> list[str]:
+    """Bible people in the Romanian that the English never named: "he called his name." → «i-a dat numele de
+    Iosif.» (2026-12-25, the child was Jesus). The Lord's names are not counted ("he" for Him is Isus)."""
+    said = {fold_diacritics(w.lower()) for w in re.findall(r"[^\W\d_]+", f"{prev} {src}")}
+    known = {ro: en for en, (ro, _) in persons().items()}
+    bad = []
+    for w in re.findall(r"[A-ZĂÂÎȘȚ][^\W\d_]+", out):
+        en = known.get(w)
+        if en and en != "jesus" and w not in bad and not {ro_en for ro_en, (r, _) in persons().items() if r == w} & said \
+                and fold_diacritics(w.lower()) not in said and w.lower() not in ("isus", "hristos", "domnul"):
+            bad.append(w)
+    return bad
+
+
+# "is to not have God participate" → «să nu avem parte de Dumnezeu» (to have no share of God, 2026-12-25)
+_TO_NOT = re.compile(r"\bto\s+(not|never)\s+(?!only\b|just\b|to\b|the\b|a\b|an\b)(?=[a-z]+\b)", re.I)
+
+
 _N = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
       "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred").replace(" ", "|")
 _BARE_NUMBER = re.compile(rf"^\W*(?:\d{{1,3}}|(?:{_N})(?:[-\s](?:{_N}))?)[.]?\W*$", re.I)
@@ -172,6 +190,7 @@ def before(text: str, names=(), prev: str = "") -> str:
     # "verse 50 and 52" | "fifty-two. And to Joseph were born": the verse, not «52 de ani»
     if _BARE_NUMBER.match(t) and re.search(r"\bverses?\b", prev, re.I):
         t = "Verse " + t[:1].lower() + t[1:]
+    t = _TO_NOT.sub(lambda m: f"{m.group(1)} to ", t)
     if holy_spirit(t, prev):
         t = _SPIRIT_LOW.sub(lambda m: f"{m.group(1)} Spirit{m.group('s') or ''}", t)
     # "shed his past" → «își pierde trecutul» (loses), «să ne dăm viața trecutului»
@@ -208,6 +227,10 @@ def after(src: str, out: str, prev: str = "") -> str:
         return o
     has = lambda p: re.search(p, src, re.I)              # noqa: E731
     o = drop_added(src, o)
+    if has(r"\ball\s+hail\b"):                          # «toată grindina» (hailstones), «toate zăpadă» (2026-12-22)
+        o = re.sub(r"\b(?:(?:în|la|că)\s+)?(?:toată|toate|tot|totul)\s+(?:grindina|grindină|zăpada|zăpadă|salut\w*)\b", "slavă", o,
+                   flags=re.I)
+        o = re.sub(r"^slavă", "Slavă", o)
     around = f"{prev} {src}"
     # the Holy Spirit: Duhul, never spiritul; He, never she
     o = re.sub(r"\b([Ss])pirit(ul|ului)?\s+Sfânt(ului)?\b",

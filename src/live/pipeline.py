@@ -1257,9 +1257,14 @@ class PipelineMixin:
             except Exception:                           # noqa: BLE001  the voice never stops a caption
                 self._state_failed(self._speech_dropped)
 
-    def _guard_fallback(self):
+    def _guard_fallback(self, lang: str = "ro"):
         """A loaded NLLB for the guard's last try (idea 5): Quality keeps one for English →
-        Romanian, and NLLB translates Romanian → English too. None when none is loaded."""
+        Romanian, and NLLB translates Romanian → English too. None when none is loaded.
+        English → Romanian, NLLB's own direction: the loaded Romanian → English LLM (Gemma), when
+        `live.guard_llm_en_ro` is on (idea 13)."""
+        if lang == "en":
+            llm = getattr(self.tr, "trs", {}).get(("ro", "en"))
+            return llm if self.lc.get("guard_llm_en_ro", False) and getattr(llm, "takes_note", False) else None
         pool = list(translate.members(self.tr, self.lc).values()) if self.tr is not None else []
         try:
             pool += list((getattr(self, "_spare_tr", None) or {}).values())
@@ -1730,14 +1735,14 @@ class PipelineMixin:
         heard_too = "" if lang != "ro" else ev.get("multi") or ""    # idea 5: a second opinion on a number or «nu»
         if not verse:
             translation, guard = guards.check(tr, src_text, " ".join(o for o in out if o),
-                                              lang, tgt, self.gloss, fallback=self._guard_fallback(),
+                                              lang, tgt, self.gloss, fallback=self._guard_fallback(lang),
                                               alt=heard_too, **self._name_check(prev_piece))
         else:
             guard = {}
             for i, (p, o) in enumerate(zip(parts, out)):
                 if o and not is_verse[i]:
                     out[i], g = guards.check(tr, p, o, lang, tgt, self.gloss,
-                                             fallback=self._guard_fallback(), alt=heard_too,
+                                             fallback=self._guard_fallback(lang), alt=heard_too,
                                              **self._name_check(prev_piece))
                     guard = guard or g
             # idea 3 (2026-11-15): a verse matched one part late starts with the part before it, which
