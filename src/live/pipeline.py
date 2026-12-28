@@ -1502,6 +1502,13 @@ class PipelineMixin:
             fixed, longer = guards.longer_numbers(fixed, alt)
             if longer:
                 info["numbers_longer"] = [list(x) for x in longer]
+            # 2026-12-27: «o mie prezentă» where it heard «mânie», «nimic au confiscat tot» where «nimic. Au …»
+            fixed, words = guards.number_or_word(fixed, alt, gate.lexicon()["ro"])
+            if words:
+                info["number_words"] = [list(x) for x in words]
+            two = guards.split_nothing(fixed, alt)
+            if two != fixed:
+                info["sentence_split"], fixed = fixed, two
         return fixed
 
     def _gate_min_real(self) -> float:
@@ -1718,16 +1725,18 @@ class PipelineMixin:
             vlogs.append(getattr(tr, "last_verse", None) or {})
         # a published verse is not checked for numbers/negations ("nu voi duce lipsă" = "I shall
         # lack nothing"); the other parts of the same phrase still are
+        heard_too = "" if lang != "ro" else ev.get("multi") or ""    # idea 5: a second opinion on a number or «nu»
         if not verse:
             translation, guard = guards.check(tr, src_text, " ".join(o for o in out if o),
                                               lang, tgt, self.gloss, fallback=self._guard_fallback(),
-                                              **self._name_check(prev_piece))
+                                              alt=heard_too, **self._name_check(prev_piece))
         else:
             guard = {}
             for i, (p, o) in enumerate(zip(parts, out)):
                 if o and not is_verse[i]:
                     out[i], g = guards.check(tr, p, o, lang, tgt, self.gloss,
-                                             fallback=self._guard_fallback(), **self._name_check(prev_piece))
+                                             fallback=self._guard_fallback(), alt=heard_too,
+                                             **self._name_check(prev_piece))
                     guard = guard or g
             # idea 3 (2026-11-15): a verse matched one part late starts with the part before it, which
             # the translator already did: "He said, “I am the door, I am the door. If anyone enters…"
