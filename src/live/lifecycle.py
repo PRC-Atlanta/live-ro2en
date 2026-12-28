@@ -1185,7 +1185,7 @@ class LifecycleMixin:
             return "recognition_behind"
         if self.running:
             pace = self._pipeline_state().get("pace") if hasattr(self, "_pipeline_state") else None
-            if (pace and pace.get("state") != "ok" and pace.get("behind_s")) or self.behind_s:
+            if (pace.get("state") != "ok" and pace.get("behind_s")) if pace else self.behind_s:
                 return "captions_behind"            # S4's pace: captions lag the speech (not recognition)
         if self._english_unavailable and self._engine_alive() and self.lang.mode != "ro-en":
             return "english_unavailable"

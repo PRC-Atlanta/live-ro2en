@@ -139,6 +139,7 @@ def test_filter_switch_keeps_the_users_own_words(tmp_path, monkeypatch):
 # --- pace and backlog ---------------------------------------------------------------------
 def test_pace_and_backlog_state(tmp_path):
     live = _live(tmp_path)
+    live.lc["translate_sentences"] = False                      # piece by piece: late after lag_warn_s
     st = live.state()
     assert st["pace"] == {"state": "ok", "behind_s": None} and st["backlog"] == {"n": 0, "oldest_s": None}
     live._work.put(_clause(1, "Unu doi trei patru.", ago=7))
@@ -432,3 +433,43 @@ def test_keep_both_translators_applies_at_once(tmp_path, monkeypatch):
     live.preload_translators()
     assert live._spare_tr == {}                                      # the late spare is not kept
 
+
+
+# --- when a caption counts as late (idea 47) ----------------------------------------------
+def _pace(live):
+    st = live.state()
+    return st["pace"]["state"], (st["problem"] or {}).get("code"), [a for a in live.alerts() if "CAPTIONS BEHIND" in a]
+
+
+@pytest.mark.parametrize("sentences,delay,want", [
+    (True, 11.9, "ok"), (True, 12.5, "slow"), (True, 19.0, "behind"),
+    (False, 5.9, "ok"), (False, 6.5, "slow"), (False, 9.5, "behind")])
+def test_whole_sentences_are_late_at_12_s_pieces_at_6(tmp_path, sentences, delay, want):
+    live = _live(tmp_path)
+    live.profile, live.running, live.lc["translate_sentences"] = "quality", True, sentences
+    live.behind_s = delay
+    state, code, alerts = _pace(live)
+    assert state == want and bool(alerts) == (want != "ok") and (code == "captions_behind") == (want != "ok")
+    live.running = False
+
+
+def test_quickest_never_says_captions_behind(tmp_path):
+    live = _live(tmp_path)
+    live.profile, live.running, live.behind_s = "fast", True, 40.0
+    live._work.put(_clause(1, "Unu doi trei patru.", ago=30))
+    assert _pace(live) == ("ok", None, [])
+    assert live.state()["backlog"]["n"] == 1                   # what waits is still in the state
+    live.stt_behind = "recognition 4 s behind"
+    state, code, _ = _pace(live)
+    assert state == "slow" and code == "recognition_behind"    # a real fault still shows
+    live.stt_behind, live.profile = None, "quality"
+    assert _pace(live)[0] == "behind"
+    live._work.get()
+    live.running = False
+
+
+def test_catch_up_still_starts_from_lag_warn_s(tmp_path):
+    live = _live(tmp_path)
+    live.profile, live.lc["translate_sentences"] = "quality", True
+    live._work.put(_clause(2, "Cinci șase șapte opt.", ago=2))
+    assert live._catch_up(_clause(1, "Unu doi trei patru.", ago=4))[1] == 2

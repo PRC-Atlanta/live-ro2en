@@ -129,7 +129,7 @@ listed here.
 | `mic_denied` | engine `audio` `fault: mic_denied` (S1) |
 | `mic_ask` | an audio fault while the microphone permission is still `undetermined`: macOS's question is open (S1) |
 | `recognition_behind` | engine `backlog ok: false` |
-| `captions_behind` | `behind_s` over `lag_warn_s` |
+| `captions_behind` | `behind_s` over `lag_warn_s`, or over `lag_warn_sentences_s` with `live.translate_sentences`; never in Quickest |
 | `translator_stuck` | one clause's translator call has run over 20 s (`pipeline.TR_STUCK_S`) while captions run: a hung local model call; ranked above `recognition_behind`/`captions_behind`. Action `restart_captions` = `POST /api/restart_captions` (a new process resumes the captions) |
 | `engine_stopped` | the engine exited without `eof` |
 | `english_unavailable` | engine `mode` event / multilingual `warn` |

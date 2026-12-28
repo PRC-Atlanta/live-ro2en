@@ -99,6 +99,7 @@ FIELDS: dict[str, dict] = {
     "live.caption_flow_max_chars": {"group": "advanced", "type": "int", "min": 30, "max": 80, "apply": "now", "default": 50},
     "live.partial_every_s":    {"group": "advanced", "type": "num", "min": 0, "max": 5, "apply": "start"},
     "live.lag_warn_s":         {"group": "advanced", "type": "num", "min": 2, "max": 30, "apply": "now"},
+    "live.lag_warn_sentences_s": {"group": "advanced", "type": "num", "min": 2, "max": 60, "apply": "now", "default": 12.0},
     "live.gate_min_real":      {"group": "advanced", "type": "num", "min": 0, "max": 0.9, "apply": "now"},
     "live.keep_both_translators": {"group": "advanced", "type": "enum", "choices": ["auto", True, False], "apply": "now"},
     "live.engine_restarts":    {"group": "advanced", "type": "int", "min": 0, "max": 5, "apply": "now"},
