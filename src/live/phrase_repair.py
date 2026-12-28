@@ -175,17 +175,52 @@ _RULES = [
     # «hranatare», «hrana tare», and «rana ta(re)» next to «lapte» (1 Cor 3:2, Heb 5:12)
     (re.compile(r"\bhranatare\b", re.I), "hrană tare", None),
     (re.compile(r"\b[hȘ]?ran[aă]\s+ta(?:re)?\b", re.I), "hrană tare", "_milk"),
+    # 2026-12-22 to 12-27. «Binecuvântat să fie în numele Lui», said every service → "blessed be in His name"
+    (re.compile(r"\b((?:pre)?(?:binecuvânta|slăvi|lăuda|mări|înălța|proslăvi))(?:t|tă|ți|te)\s+să\s+fie\s+în\s+numele\b", re.I),
+     r"\1t să fie numele", None),
+    # «vom lăuda în numele Domnului»: the other recogniser heard «numele» without «în»
+    (re.compile(r"\b(lăud(?:a|ăm|ați|ând|at)|laudă|laude|laud|slăvi|slăvim|binecuvântăm|binecuvânta)\s+în\s+numele\b", re.I),
+     r"\1 numele", "_no_in"),
+    # «împotriviți-vălui în credință» (1 Pet 5:9) → "resist the tide"
+    (re.compile(r"\b([Îî])mpotriviți-?\s?vălui\b"), r"\1mpotriviți-vă lui", None),
+    # «îndrăzniți, Eu am biruit lumea» (John 16:33) → "the overcomers have overcome the world"
+    (re.compile(r"\b([Îî])ndrăzniți\s*,?\s+(?:au|am)\s+biruit\b"), r"\1ndrăzniți, Eu am biruit", None),
+    (re.compile(r"\bLe?n+oie(?:ște|sc)\b"), "Le înnoiește", None),                    # Lam 3:23
+    (re.compile(r"\be\s+rupe\b(?!\s*-)"), "erupe", None),                             # «entuziasmul e rupe»
+    # «mă agăț, mă prind de credincioșia Ta» → "it warns me, it catches me by the faithful ones"
+    (re.compile(r"\b([Mm])ăgăți?\s*,?\s+mă\s+prinde?\b"), r"\1ă agăț, mă prind", None),
+    (re.compile(r"\bcredincioși\s*,?\s+și-a\s+ta\b", re.I), "credincioșia Ta", None),
+    # «căci Tu ești tatăl nostru» → "for You are not our father"
+    (re.compile(r"\b([Cc])ăci\s+nu\s+ești\s+(?=(?:tatăl|dumnezeul|domnul|mântuitorul|stânca|păstorul|ajutorul|scăparea)\s+(?:nostru|noastră|meu|mea)\b)", re.I),
+     r"\1ăci Tu ești ", None),
+    (re.compile(r"\bpe\s+scrinuri(le)?\b", re.I), lambda m: "pe ecrane" + (m.group(1) or ""), None),    # "on the caskets"
+    # «vă spunem bine ați venit» → "we tell you clearly, you have come"
+    (re.compile(r"\b((?:spun|spunem|zic|zicem|urăm|urez|spune|zice)\s+)(?:un\s+)?bine\s*,\s+ați\s+venit\b", re.I), r"\1bine ați venit", None),
+    (re.compile(r"\b([Bb])uricii\b(?=\s+(?:și|noștri|voștri|mei|tăi|lor)\b)"), r"\1unicii", None),        # "the donkeys"
+    (re.compile(r"\bF(?:ra)?tele\b(?=\s+(?:tău|meu|său|nostru|lui)\b)"), "Fratele", None),              # John 11:23
+    (re.compile(r"\bftele\b"), "fratele", None),
+    (re.compile(r"\b([Vv])otez(at|ați|e|i|a|ată)?\b(?=\s+(?:cu|în|cu\s+un)\s+(?:Duh|apă|apa|foc|numele))"),
+     lambda m: ("B" if m.group(1) == "V" else "b") + "otez" + (m.group(2) or ""), None),
+    (re.compile(r"\b(locaș(?:ul|ului)?)\s+Suceav[aă]\b(?:\s+[Ss]f\w*)?"), r"\1 Său cel Sfânt", None),       # "the abode Suceava"
+    # «un duc de amânare» (duh) → "a duke of procrastination"; «duhul de hârtie» (cârtire)
+    (re.compile(r"\b(un)\s+duc\s+de\s+(?=[a-zăâîșț]+(?:re|ie|tate|ință|eală|ire)\b)", re.I), r"\1 duh de ", None),
+    (re.compile(r"\b([Dd]uh(?:ul)?)\s+de\s+hârtie\b"), r"\1 de cârtire", None),
+    # «căci un Mântuitor ni s-a dat» (Is 9:6): "was not given"
+    (re.compile(r"\b(Mântuitor|Fiu|Copil|Prunc)\s+nu\s+s-a\s+dat\b"), r"\1 ni s-a dat", None),
 ]
 
 
-def repair(text: str, known: set[str] = frozenset(), prev: str = "") -> tuple[str, list[tuple[str, str]]]:
-    """`known`: folded Romanian dictionary words; `prev`: the piece before (its context counts too)."""
+def repair(text: str, known: set[str] = frozenset(), prev: str = "", alt: str = "") -> tuple[str, list[tuple[str, str]]]:
+    """`known`: folded Romanian dictionary words; `prev`: the piece before (its context counts too);
+    `alt`: what the multilingual recogniser heard for this piece."""
     if not text:
         return text, []
     fixes: list[tuple[str, str]] = []
     around = f"{prev} {text}"
     for pat, rep, need in _RULES:
         if need == "god" and not _GOD_CONTEXT.search(around):
+            continue
+        if need == "_no_in" and (not re.search(r"\bnumele\b", alt, re.I) or re.search(r"\b[îi]n\s+numele\b", alt, re.I)):
             continue
         if need == "_milk" and not re.search(r"\blapte\b|\bhrană\b", around, re.I):
             continue

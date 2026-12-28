@@ -1440,24 +1440,34 @@ class PipelineMixin:
         except (OSError, ValueError, AttributeError):
             pass
 
-    def _repair_names(self, text: str, lang: str, info: dict) -> str:
+    def _repair_names(self, text: str, lang: str, info: dict, alt: str = "") -> str:
         """The Romanian recogniser's near-misses of today's names, back to the name (idea 2):
         'familia Pha' → 'familia Puha', 'Drago' → 'Dragoș'; logged as `names_fixed`."""
         if lang != "ro" or getattr(self, "gloss", None) is None:
             return text
         heard = getattr(self, "_heard_names", None)        # idea 2: the announced passage's names
         text, fixed = namelist.repair_ro(text, namelist.ro_names(self.gloss) + (heard.passage if heard else []),
-                                           gate.lexicon()["ro"], gate.lexicon()["names"])
+                                           gate.lexicon()["ro"], gate.lexicon()["names"], alt)
+        text, more = namelist.bible_names(text, alt, getattr(self, "_prev_piece_src", ""), self._book_read(),
+                                          namelist.ro_names(self.gloss))
+        fixed += more
         if fixed:
             info["names_fixed"] = [list(f) for f in fixed]
         return text
 
-    def _repair_phrases(self, text: str, lang: str, info: dict) -> str:
+    def _book_read(self) -> str:
+        """The Romanian name of the Bible book in force («Isaia»), or ""."""
+        tr = getattr(self, "tr", None)
+        holder = getattr(tr, "trs", {}).get(("ro", "en"), tr) if isinstance(getattr(tr, "trs", None), dict) else tr
+        ref = getattr(getattr(holder, "reading", None), "ref", None)
+        return getattr(getattr(ref, "book", None), "ro", "") or ""
+
+    def _repair_phrases(self, text: str, lang: str, info: dict, alt: str = "") -> str:
         """Stock church phrases the Romanian recogniser misheard into another meaning, back to the
         phrase when the words around them say so (idea 28, phrase_repair.py); logged as `phrases_fixed`."""
         if lang != "ro" or not self.lc.get("phrase_repair", True):
             return text
-        text, fixed = phrase_repair.repair(text, gate.lexicon()["ro"], getattr(self, "_prev_piece_src", ""))
+        text, fixed = phrase_repair.repair(text, gate.lexicon()["ro"], getattr(self, "_prev_piece_src", ""), alt)
         if fixed:
             info["phrases_fixed"] = [list(f) for f in fixed]
         return text
@@ -1544,7 +1554,7 @@ class PipelineMixin:
             better = romanian_inside_english(src, ro_text, gate.lexicon(), names)
             if better:
                 info = {"gate_switched": src, "ro_inside_en": better}
-                ro_text = self._repair_names(ro_text, "ro", info)
+                ro_text = self._repair_names(ro_text, "ro", info, ev.get("multi") or "")
                 with self.lock:
                     self.counts["ro_inside_en"] += 1
                 self._ro_in_en = getattr(self, "_ro_in_en", 0) + 1
@@ -1654,10 +1664,10 @@ class PipelineMixin:
         if src_text is None:                            # all of it said in the last phrase (logged)
             return
         src_info.update(trimmed)
-        src_text = self._repair_names(src_text, lang, src_info)
+        src_text = self._repair_names(src_text, lang, src_info, ev.get("multi") or "")
         if lang == "ro":
             self._learn_welcome(src_text, src_info)
-        src_text = self._repair_phrases(src_text, lang, src_info)
+        src_text = self._repair_phrases(src_text, lang, src_info, ev.get("multi") or "")
         src_text = self._repair_numbers(ev, src_text, lang, src_info)
         if lang == "ro":
             src_text = christmas_to_hristos(src_text, f"{getattr(self, '_prev_piece_src', '')} {ev.get('multi') or ''}",
@@ -1794,7 +1804,8 @@ class PipelineMixin:
                 if again and not guards.left_in_romanian(again, gate.lexicon()):
                     src_info["romanian_left"] = translation
                     translation = again
-            fixed = guards.lord_sir(guards.romanian_words_left(translation, src_text), src_text)
+            fixed = guards.bare_lord(guards.lord_sir(guards.romanian_words_left(translation, src_text), src_text),
+                                     src_text)
             if fixed != translation:
                 src_info.setdefault("romanian_left", translation)
                 translation = fixed

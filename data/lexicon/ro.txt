@@ -5211,6 +5211,8 @@ economie
 economiseste
 economul
 economului
+ecran
+ecrane
 ecron
 ecronitii
 ecronul
@@ -6806,6 +6808,7 @@ haldeei
 haldeeni
 haldeenii
 haldeenilor
+haldei
 haldeia
 haldeian
 haldeianul
@@ -7409,6 +7412,8 @@ iesimiel
 iesimot
 iesimotul
 iesisai
+iesle
+ieslea
 iesod
 iesohaia
 iesua
@@ -15185,6 +15190,7 @@ refaimitii
 refaimitilor
 refera
 refidim
+regal
 regatului
 reghem
 regio

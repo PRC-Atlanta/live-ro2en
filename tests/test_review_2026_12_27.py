@@ -257,3 +257,103 @@ def test_the_verse_number_read_out_is_not_a_word_of_the_verse(matcher):
     m = matcher.match("23-2 Isus i-a zis: Ftele tău, va învia!", ref=ref)
     assert m.ref == "John 11:23" and "Your brother will rise again" in m.caption
     assert matcher._verse_number("40 de ani au umblat", ref) == "40 de ani au umblat"
+
+
+# --- the Lord, church words, idioms (ideas 9, 11, 23) ---------------------------------------------------
+@pytest.mark.parametrize("src, en, want", [
+    ("Sfatul Domnului este să ne rugăm", "The advice of the gentleman is to pray", "The advice of the Lord is to pray"),
+    ("să-i mulțumim Domnului.", "let us thank the gentleman.", "let us thank the Lord."),
+    ("domnul din Ohio și Domnul", "the gentleman from Ohio and the gentleman", None),
+    ("Domnule, vă rog", "The gentleman, please", None),
+])
+def test_a_bare_domnul_is_the_lord(src, en, want):
+    assert guards.bare_lord(en, src) == (want or en)
+
+
+def test_romanian_church_words_left_in_the_english():
+    left = guards.romanian_words_left
+    assert left("through grace, through har.", "prin grație, prin har.") == "through grace, through grace."
+    assert left("this har of God", "acest har al lui Dumnezeu") == "this grace of God"
+    assert left("spun, this is the Christ", "spun, acesta este Hristosul") == "they say, this is the Christ"
+    assert left("Har Zion", "Muntele Sion") == "Har Zion"
+
+
+def test_notes_for_christmas_and_prayer():
+    n = lambda t, p="": " ".join(guards.notes(t, "ro", p))   # noqa: E731
+    assert "shepherds" in n("de pe vremea păstorilor", "la Betleem, în iesle") and "shepherds" not in n("păstorii bisericii")
+    assert "Immanuel" in n("Emanuel, Dumnezeu este cu noi") and "Immanuel" not in n("Fratele Emanuel a venit.")
+    assert "use it" in n("cerem un lucru ca să-l folosim bine")
+
+
+def test_to_pray_must_be_in_the_english():
+    assert guards.mismatches("biserica trebuie să se roage", "the church must be careful", "ro", "en") == {"pray": True}
+    assert not guards.mismatches("biserica trebuie să se roage", "the church must pray", "ro", "en")
+
+
+@pytest.mark.parametrize("ro, en", [
+    ("Era omul de la postul de veghere", "watch post"), ("nu te mulțumi să fii singur", "settle for"),
+    ("într-o bună zi va veni", "one day"), ("Dacă nu între timp vine El", "unless"), ("în seara de ajun", "Christmas Eve"),
+    ("a fost cât pe ce să cad", "very nearly"), ("păcat că n-ai venit", "too bad"), ("Era să pierd timpul", "almost"),
+    ("rugăciune în dreptul acestei case", "for, concerning"), ("magii au venit", "wise men"), ("dincolo de iesle", "manger"),
+    ("ca Zaheu în dud", "Zacchaeus"), ("cercetarea Domnului", "searching"), ("formația de tineri", "music group"),
+])
+def test_glossary_and_idiom_rows(ro, en):
+    import translate
+    g = translate.Glossary()
+    assert any(en in r["en"] for r in g.relevant(ro) + g.idioms(ro))
+
+
+# --- names and misheard phrases (ideas 2, 26, 28) -------------------------------------------------------------
+_NAMES = ["Emanuel Zet", "Ion Regalu", "Nelu Codrescu", "Anca Codrescu"]
+
+
+def test_what_both_recognisers_heard_is_not_a_name():
+    import names
+    fix = lambda t, alt="": names.repair_ro(t, _NAMES, {"palat", "palatul", "era"}, {"ana", "anca", "ion", "nelu"}, alt)[0]   # noqa: E731
+    assert fix("familia Codresku", "familia Codresku") == "familia Codrescu"            # only respelled
+    assert "Codrescu" not in fix("familia Codreanu", "familia Codreanu")
+    assert fix("sora Anka", "sora Anka") == "sora Anca"
+
+
+def test_regal_is_a_word():
+    import gate
+    assert "regal" in gate.lexicon()["ro"]
+
+
+def test_a_bible_first_name_is_not_boosted_with_its_surname():
+    import names
+    assert names.boosted(_NAMES, []) == _NAMES[1:]
+    assert names.boosted(_NAMES, ["Emanuel Zet"]) == _NAMES
+
+
+def test_emanuel_is_christ_and_the_prophet_of_the_book():
+    import names
+    fix = lambda t, alt="", book="", prev="": names.bible_names(t, alt, prev, book, _NAMES)[0]   # noqa: E731
+    assert fix("Îl primim pe Hristos, Emanuel Zet, este cu noi", "Dumnezeu este cu noi") == \
+        "Îl primim pe Hristos, Emanuel, Dumnezeu este cu noi"
+    assert fix("Fratele Emanuel Zet cântă", "Fratele Emanuel Zet cântă") == "Fratele Emanuel Zet cântă"
+    assert fix("îl trimite pe Isaac la Ahaz", "", "Isaia") == "îl trimite pe Isaia la Ahaz"
+    assert fix("Avraam și Isaac", "", "Isaia") == "Avraam și Isaac" and fix("pe Isaac", "Isaac", "Isaia") == "pe Isaac"
+
+
+@pytest.mark.parametrize("heard, alt, right", [
+    ("binecuvântați să fie în numele Lui", "", "binecuvântat să fie numele Lui"),
+    ("vom lăuda în numele Domnului", "vom lăuda numele Domnului", "vom lăuda numele Domnului"),
+    ("vom lăuda în numele Domnului", "vom lăuda în numele Domnului", "vom lăuda în numele Domnului"),
+    ("împotriviți-vălui în credință", "", "împotriviți-vă lui în credință"),
+    ("dar îndrăzniți au biruit lumea", "", "dar îndrăzniți, Eu am biruit lumea"),
+    ("Lennoiește în fiecare dimineață", "", "Le înnoiește în fiecare dimineață"),
+    ("entuziasmul e rupe", "", "entuziasmul erupe"),
+    ("dar măgăți, mă prinde de credincioși și-a ta", "", "dar mă agăț, mă prind de credincioșia Ta"),
+    ("căci nu ești tatăl nostru", "", "căci Tu ești tatăl nostru"),
+    ("un verset pe scrinuri", "", "un verset pe ecrane"),
+    ("vă spunem bine, ați venit", "", "vă spunem bine ați venit"),
+    ("buricii și părinții noștri", "", "bunicii și părinții noștri"),
+    ("să-i votez cu Duhul Sfânt", "", "să-i botez cu Duhul Sfânt"),
+    ("eu votez cu el", "", "eu votez cu el"),
+    ("din locașul Suceava Sfânt", "", "din locașul Său cel Sfânt"),
+    ("un Mântuitor nu s-a dat", "", "un Mântuitor ni s-a dat"),
+])
+def test_phrases_misheard_at_christmas(heard, alt, right):
+    import phrase_repair
+    assert phrase_repair.repair(heard, alt=alt)[0] == right

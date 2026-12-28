@@ -239,8 +239,25 @@ def _ro_match(heard: str, name: str, cued: bool) -> bool:
     return r >= 0.9 or (r >= 0.75 and a[0] == b[0] and a[-1] == b[-1])
 
 
+def nxt_name(nxt: str, exact: dict) -> bool:
+    """The word after is a saved name: this one is a first name («Ion Dragos Pop»)."""
+    return nxt in exact
+
+
+# a first name that is a Bible person or a title of Christ said alone in sermons: with a church member's
+# full name in the boost, «Emanuel, Dumnezeu este cu noi» came out as that member (2026-12-27 evening)
+_ALONE_IN_SERMONS = {"emanuel", "emmanuel", "emanuil", "isaia", "ilie", "daniel", "david"}
+
+
+def boosted(names: list[str], today: list[str]) -> list[str]:
+    """The names the Romanian recogniser is given: not the full name of a saved person called like one of
+    those, unless announced for today."""
+    now = {fold(n) for n in today}
+    return [n for n in names if " " not in n.strip() or fold(n) in now or fold(n.split()[0]) not in _ALONE_IN_SERMONS]
+
+
 def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
-              given: set[str] = frozenset()) -> tuple[str, list[tuple[str, str]]]:
+              given: set[str] = frozenset(), alt: str = "") -> tuple[str, list[tuple[str, str]]]:
     """Map the Romanian recogniser's near-misses of today's names back to the name, before
     translating: 'familia Pha' → 'familia Puha', 'Drago' → 'Dragoș', 'Parascheva' → 'Paraschiva',
     'paraschiva' → 'Paraschiva'. `known` holds folded dictionary words, which are left alone
@@ -248,13 +265,16 @@ def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
     ('familia Pua', 'Dragoș Puva'): «Tată, Fiule și Duhul Sfânt» stays the Trinity (2026-11-08).
     `given` holds folded first names (the proper-names list): a heard first name is another
     person, only respelled (Vadim → Vadym), never turned into a different name (Ioan → Ioana),
-    and a name after «fratele» / «sora» keeps its sex. Returns (text, [(heard, name)])."""
+    and a name after «fratele» / «sora» keeps its sex. `alt`: what the multilingual recogniser heard: a
+    word both heard is what was said (74 of 186 repairs in the logs to 2026-12-27: «Florida», «Regal», «Ana»,
+    nearly all wrong), only respelled. Returns (text, [(heard, name)])."""
     if not names or not text:
         return text, []
     single = [c for c in candidates(names) if " " not in c and (c in names or fold(c) not in known)]
     exact = {fold(c): c for c in single}
     glued = {fold(a) + fold(b): f"{a} {b}" for a in single for b in single if a != b}
     firsts = _first_names(names, given)
+    both = {fold(w) for w in _WORD_RE.findall(alt)}
     words = list(_WORD_RE.finditer(text))
     out, fixes, last = [], [], 0
     for i, m in enumerate(words):
@@ -290,6 +310,10 @@ def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
                   and not (loose and _ratio(ro_key(w), ro_key(c)) < LOOSE_MIN)
                   and not (f in given and ro_key(w) != ro_key(c))
                   and not (sex and fold(c) in firsts and _female(c) != (sex == "f"))]
+            if gap_ok and prev in given and not nxt_name(nxt, exact):     # a surname is never a first name / nickname
+                ok = [c for c in ok if fold(c) not in firsts]
+            if f in both:
+                ok = [c for c in ok if ro_key(w) == ro_key(c) or w[:1].isupper() and _ratio(ro_key(w), ro_key(c)) >= 0.9]
             if ok:
                 hit = max(ok, key=lambda c: _ratio(ro_key(w), ro_key(c)))
         if hit:
@@ -297,3 +321,26 @@ def repair_ro(text: str, names: list[str], known: set[str] = frozenset(),
             last = m.end()
             fixes.append((w, hit))
     return "".join(out) + text[last:], fixes
+
+
+_CHRIST_NEAR = re.compile(r"\b(?:Hristos|Dumnezeu\s+(?:este\s+)?cu\s+noi|tălm[ăa]c\w*|t[ăa]lmăcit|fecioar\w*)\b", re.I)
+
+
+def bible_names(text: str, alt: str, prev: str, book: str, names: list[str]) -> tuple[str, list[tuple[str, str]]]:
+    """Two names a sermon says that the recogniser turned into someone else (2026-12-24 to 27): a saved
+    surname put after «Emanuel» where He is Christ («Emanuel <surname> este cu noi» for «Emanuel, Dumnezeu este
+    cu noi»), and «Isaac» for the prophet of the book being read («îl trimite pe Isaac» to Ahaz, Isaiah 7)."""
+    fixes = []
+    surnames = {fold(n.split()[-1]) for n in names if len(n.split()) > 1 and fold(n.split()[0]).startswith(("emanu", "emmanu"))}
+    heard = {fold(w) for w in _WORD_RE.findall(alt)}
+    m = re.search(r"\b(Emm?anuel)\s+([^\W\d_]+)", text)
+    if m and fold(m.group(2)) in surnames and fold(m.group(2)) not in heard and _CHRIST_NEAR.search(f"{text} {alt}"):
+        rest = text[m.end():].lstrip(" ,")
+        god = "Dumnezeu " if re.match(r"(?:este|e)\s+cu\s+noi\b", rest) else ""
+        fixes.append((m.group(0), f"{m.group(1)}, {god}".strip(" ,")))
+        text = f"{text[:m.end(1)]}, {god}{rest}".rstrip(" ,")
+    if fold(book) == "isaia" and "isaac" not in heard and re.search(r"\bIsaac\b", text) \
+            and not re.search(r"\b(?:Avraam|Rebeca|Iacov|Sara|Ismael|Esau)\w*\b", f"{prev} {text}"):
+        text = re.sub(r"\bIsaac\b", "Isaia", text)
+        fixes.append(("Isaac", "Isaia"))
+    return text, fixes
