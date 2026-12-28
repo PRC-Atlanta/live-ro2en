@@ -207,6 +207,8 @@ _RULES = [
     (re.compile(r"\b([Dd]uh(?:ul)?)\s+de\s+hârtie\b"), r"\1 de cârtire", None),
     # «căci un Mântuitor ni s-a dat» (Is 9:6): "was not given"
     (re.compile(r"\b(Mântuitor|Fiu|Copil|Prunc)\s+nu\s+s-a\s+dat\b", re.I), r"\1 ni s-a dat", None),
+    # «Când Natalia a devenit împărăteasă»: the queen (2 Kings 11); not boosted, Natalia is a common name
+    (re.compile(r"\bN(atalia|ataliei)\b(?=[^.!?]{0,60}\b(?:împărăteas|regin|Ioas\b|Ahazia))"), lambda m: "A" + m.group(1)[1:], None),
     # idea 44: «de oameni de ăștia are nevoie [de] Dumnezeu» → "people like these need God"
     (re.compile(r"\b([Dd]e\s+(?:oameni|bărbați|femei|tineri)\b[^.!?]{0,40}\bare\s+nevoie)\s+de(?=\s+(?:Dumnezeu|Domnul)\b)"), r"\1", "_god_needs"),
     # «Dumnezeu să te binecuvinteze, [fratele] X, [și] să ne…» → "may X bless us all"

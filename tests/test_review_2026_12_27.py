@@ -443,3 +443,17 @@ def test_the_spelling_checker_itself():
 def test_who_needs_whom(ro, multi, want):
     import phrase_repair
     assert phrase_repair.repair(ro, set(), "", multi)[0] == want
+
+
+# --- boosts (ideas 9 and 28) --------------------------------------------------------------------------------------
+def test_the_wise_men_are_boosted_in_december_only():
+    import engine
+    assert "magii" in engine.church_phrases(12) and "magii" not in engine.church_phrases(6)
+    assert {"iesle", "bunicii", "o mânie veșnică"} <= set(engine.church_phrases(6))
+
+
+def test_queen_athaliah():
+    import phrase_repair
+    fix = lambda s: phrase_repair.repair(s, set())[0]                    # noqa: E731
+    assert fix("Când Natalia a devenit împărăteasă, i-a omorât") == "Când Atalia a devenit împărăteasă, i-a omorât"
+    assert fix("Natalia a cântat frumos") == "Natalia a cântat frumos"
