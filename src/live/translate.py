@@ -598,6 +598,10 @@ class NLLBTranslator:
         if src == "en" and tgt == "ro" and EN_RO_GLOSSARY:   # ideas 13, 41: en_ro.py
             befores = [" ".join([self._said_before(text), *sents[:i]]) for i in range(len(sents))]
             sents = [en_ro.before(t, getattr(glossary, "names", None) or (), b) for t, b in zip(sents, befores)]
+            replies = [en_ro.reply(t) for t in said]
+            if all(replies):                      # "Okay.", "Jesus.": a fixed table, NLLB is not asked
+                self.last_truncated = False
+                return postedit(" ".join(replies), tgt)
         with self._tok_lock:                      # the language tag and the encoding that uses it, together
             self.tok.src_lang = NLLB_CODES[src]
             batch = [self.tok.convert_ids_to_tokens(self.tok.encode(t)) for t in sents]
@@ -609,14 +613,14 @@ class NLLBTranslator:
         if tgt == "ro":
             outs = [en_ro_glossary(t, nllb_ro_fix(t, o)) for t, o in zip(said, outs)]
             if src == "en" and EN_RO_GLOSSARY:
-                outs = [en_ro.after(t, o, b) for t, o, b in zip(said, outs, befores)]
+                outs = [en_ro.reply(t) or en_ro.after(t, o, b) for t, o, b in zip(said, outs, befores)]
         out = " ".join(o for o in outs if o)
         if tgt == "ro" and _AMEN_EN.search(text):
             out = _AMEN_RO_WRONG.sub("Amin", out)
         return postedit(out, tgt)
 
 
-_FILLERS_EN = re.compile(r"(?:^|(?<=[\s,.;:!?]))(?:um+|uh+|uhm+|erm+|hmm+)\b[,.]?\s*", re.I)
+_FILLERS_EN = re.compile(r"(?:^|(?<=[\s,.;:!?]))(?:um+|uh+|uhm+|erm+|hmm+|mm+)\b[,.]?\s*", re.I)
 # a repeat with only a space between is a stutter ("I I", "the the"); one with a comma is said on
 # purpose ("Holy, holy, holy", "Truly, truly", "Amen, amen", "No, no, no") and is kept
 _STUTTER = re.compile(r"\b(\w+(?:'\w+)?)(?:\s+\1\b)+", re.I)

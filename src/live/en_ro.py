@@ -123,6 +123,44 @@ def holy_spirit(text: str, prev: str = "") -> bool:
     return bool(_SPIRIT_LOW.search(text) and (HOLY.search(prev) or _GOD_EN.search(text) or _GOD_EN.search(prev)))
 
 
+# --- one-word replies (idea 34) and the Lord's names alone (idea 13) -----------------------------------------
+# NLLB answers a bare word with a film line: "Okay." → «Bine, să mergem.» 13 times in one evening, "Yeah." →
+# «Da, e în regulă.», "No." → «Nu, nu.», "Oh." → «Oh, nu.» (2026-12-22); "Jesus." → «Doamne!» (2026-12-25)
+_REPLY = {"okay": "bine", "ok": "bine", "alright": "bine", "yeah": "da", "yes": "da", "yep": "da", "yup": "da",
+          "no": "nu", "nope": "nu", "oh": "oh", "amen": "amin", "hallelujah": "aleluia", "alleluia": "aleluia",
+          "jesus": "Isus", "christ": "Hristos", "hey": "hei", "hello": "bună"}
+_REPLY_TOK = re.compile(r"[A-Za-z']+|[^A-Za-z']+")
+
+
+def reply(text: str) -> str | None:
+    """The Romanian of a sentence made only of such words ("Yeah, okay." → «Da, bine.»), or None."""
+    t = re.sub(r"\ball\s+right\b", "alright", text.strip(), flags=re.I)
+    words = re.findall(r"[A-Za-z']+", t)
+    if not words or len(words) > 6 or re.search(r"\d", t) or any(w.lower() not in _REPLY for w in words):
+        return None
+    out = "".join(_cap(p, _REPLY[p.lower()]) if p[0].isalpha() else p for p in _REPLY_TOK.findall(t))
+    return out[:1].upper() + out[1:]
+
+
+_NOT_EN = re.compile(r"\b(?:no|not|never|none|nothing|nobody|nor|neither|cannot|without|nope)\b|n't\b", re.I)
+
+
+def drop_added(src: str, out: str) -> str:
+    """The tail NLLB adds to a short sentence that opens with such a word: «Bine, să mergem.», «Da, e în
+    regulă», a second «nu»; and a «nu» the English has not («Maria, nu.» for "Maria.")."""
+    o = out
+    if not re.search(r"\b(?:go|going|goes|move|leave|come)\b", src, re.I):
+        o = re.sub(r"\b([Bb]ine|[Dd]a|[Oo]h)\s*,\s*(?:hai\s+)?să\s+mergem\b", r"\1", o)
+    if not re.search(r"\b(?:okay|ok|fine|all\s+right|alright|good|correct)\b", src, re.I):
+        o = re.sub(r"\b([Dd]a|[Bb]ine|[Oo]h)\s*,\s*(?:este|e|totul\s+e)\s+(?:în\s+regulă|bine)\b", r"\1", o)
+    said = len(_NOT_EN.findall(src))
+    if said <= 1 and re.match(r"^\W*no\b", src, re.I):
+        o = re.sub(r"^(\W*[Nn]u)\s*,\s*nu\b(?=\s*(?:[.!?,]|$))", r"\1", o)
+    if said == 0 and len(src.split()) <= 4:
+        o = re.sub(r"(?<=\w)\s*,\s*nu\s*(?=[.!?]*\s*$)", "", o)
+    return o
+
+
 _N = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
       "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred").replace(" ", "|")
 _BARE_NUMBER = re.compile(rf"^\W*(?:\d{{1,3}}|(?:{_N})(?:[-\s](?:{_N}))?)[.]?\W*$", re.I)
@@ -169,6 +207,7 @@ def after(src: str, out: str, prev: str = "") -> str:
     if not o:
         return o
     has = lambda p: re.search(p, src, re.I)              # noqa: E731
+    o = drop_added(src, o)
     around = f"{prev} {src}"
     # the Holy Spirit: Duhul, never spiritul; He, never she
     o = re.sub(r"\b([Ss])pirit(ul|ului)?\s+Sfânt(ului)?\b",

@@ -143,3 +143,24 @@ def test_we_have_a_mediator():
     for other in ("nu avem un mijlocitor pentru pacea aceasta.", "nu avem un alt mijlocitor decât Isus Hristos",
                   "nu avem un Mare Preot care să n-aibă milă de noi, ci pe Isus"):
         assert not any("we have" in n for n in guards.notes(other, "ro"))
+
+
+# --- English → Romanian (ideas 13, 34) ----------------------------------------------------------------
+@pytest.mark.parametrize("en, ro", [
+    ("Okay.", "Bine."), ("Yeah.", "Da."), ("No.", "Nu."), ("Oh.", "Oh."), ("Amen.", "Amin."), ("No? Okay.", "Nu? Bine."),
+    ("All right, yeah.", "Bine, da."), ("Jesus.", "Isus."), ("Jesus Christ.", "Isus Hristos."),
+    ("Jesus is Lord.", None), ("Thank you.", None), ("12.", None),
+])
+def test_one_word_replies_have_a_fixed_table(en, ro):
+    import en_ro
+    assert en_ro.reply(en) == ro
+
+
+@pytest.mark.parametrize("en, nllb, ro", [
+    ("Okay, Toby.", "Bine, să mergem, Toby.", "Bine, Toby."), ("Yeah, almost.", "Da, e în regulă, aproape.", "Da, aproape."),
+    ("Okay, let's go.", "Bine, să mergem.", "Bine, să mergem."), ("Yes, it's okay.", "Da, e în regulă.", "Da, e în regulă."),
+    ("Maria.", "Maria, nu.", "Maria."), ("No, no.", "Nu, nu.", "Nu, nu."), ("No, it's not enough.", "Nu, nu e de ajuns.", "Nu, nu e de ajuns."),
+])
+def test_what_nllb_adds_to_a_reply_goes(en, nllb, ro):
+    import en_ro
+    assert en_ro.drop_added(en, nllb) == ro
