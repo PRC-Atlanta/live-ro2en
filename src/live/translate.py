@@ -948,7 +948,7 @@ class MLXLLMTranslator:
                 lines.append("Names (keep exactly as written): " + ", ".join(keep))
         if hint:
             lines.append("Scripture: " + hint)
-        warn = guards.notes(text, src) + ([note] if note else [])
+        warn = guards.notes(text, src, " ".join(c[0] for c in self.context[-3:] if c[2] == "ro")) + ([note] if note else [])
         if warn:
             lines.append("Note: " + " ".join(warn))
         n = max(self.context_clauses, 0)

@@ -488,6 +488,8 @@ def mismatches(src: str, out: str, lang: str, tgt: str, alt: str = "") -> dict:
         issues["numbers"] = {"source": sorted(numbers(src, lang)), "translation": sorted(numbers(out, tgt))}
     if lang == "ro" and tgt == "en" and invented_god(src, out):
         issues["god"] = True
+    if lang == "ro" and tgt == "en" and _ASKS_PRAYER.search(src) and not _PRAY_EN.search(out):
+        issues["pray"] = True                               # «să se roage» → "must be careful" (2026-12-27)
     na, nb = negated(src, lang), negated(out, tgt)
     if na != nb and not ambiguous_negation(src if lang == "ro" else out, "ro") \
             and not _negation_explained(src, out, lang, na, alt):
@@ -560,13 +562,19 @@ def _sentences(text: str) -> list[str]:
 # --- Romanian left in the English caption (idea 40) -----------------------------------------------
 # «slăviți să fie Domnul Amin.» → "praise be to Domnul Amin." (2026-12-06 evening, the sermon's last line)
 _LEFT = {"domnul": "the Lord", "domnului": "the Lord", "doamne": "Lord", "dumnezeu": "God", "dumnezeului": "God",
-         "isus": "Jesus", "hristos": "Christ", "amin": "Amen"}
-_LEFT_RE = re.compile(r"\b(?P<the>the\s+)?(?P<w>Domnul|Domnului|Doamne|Dumnezeu|Dumnezeului|Isus|Hristos|Amin)\b")
+         "isus": "Jesus", "hristos": "Christ", "amin": "Amen",
+         # "through grace, through har": «prin grație, prin har», where the glossary's "har = grace" was in the
+         # prompt but "grace" was already taken by «grație» (2026-12-27; "this har of God", 12-20)
+         "har": "grace", "harul": "the grace", "harului": "grace"}
+_LEFT_RE = re.compile(r"\b(?P<the>the\s+)?(?P<w>Domnul|Domnului|Doamne|Dumnezeu|Dumnezeului|Isus|Hristos|Amin|[Hh]ar(?:ul(?:ui)?)?)\b")
+_SPUN = re.compile(r"^\W*[Ss]pun\b,?\s*(?=\S)")
 
 
 def romanian_words_left(out: str, src: str) -> str:
     """The God words the translator left in Romanian, in English. A surname after «Domnul» (Mr. …) or a
     word the Romanian does not have stays."""
+    if _SPUN.match(out) and re.match(r"\W*spun\b", src, re.I):      # «predicatorii… | spun, acesta este…»: "spun, this
+        out = _SPUN.sub("they say, ", out)                        # is": an English word too, so not caught (2026-12-27)
     if not _LEFT_RE.search(out):
         return out
     o = re.sub(r"\b(Domnul|Dumnezeu|Isus|Hristos),?\s+Amin\b", r"\1. Amin", out)
@@ -579,6 +587,10 @@ def romanian_words_left(out: str, src: str) -> str:
                 and not re.match(r"\s+(?:Isus|Hristos|Dumnezeu|Jesus|Christ|God|Amin|Amen)\b", o[m.end():]):
             return m.group(0)
         new = _LEFT[w.lower()]
+        if w.lower() == "harul" and (m.group("the") or re.search(r"\b(?:this|that|his|your|my|our|their)\s+$", o[:m.start()], re.I)):
+            new = f"{m.group('the') or ''}grace"
+        elif w.lower() == "har" and m.group("the"):
+            new = "the grace"
         start = not o[:m.start()].strip() or re.search(r"[.!?]\s*$", o[:m.start()])
         return new[:1].upper() + new[1:] if start else new
     return _LEFT_RE.sub(sub, o)
@@ -628,6 +640,22 @@ _LORD_VOCATIVE = re.compile(r"\b(?:te\s+rugăm|te\s+rog|îți\s+mulțumim|îți\
 _PRAY_SIR = re.compile(r"\b([Ww]e|I)\s+pray,?\s+sir\b")
 
 
+_GENTLEMAN = re.compile(r"\b(the\s+)?gentlem[ae]n(['’]s?)?(?!\s+(?:and\s+ladies|from|named|who))", re.I)
+
+
+def bare_lord(out: str, src: str) -> str:
+    """"The advice of the gentleman" for «Sfatul Domnului», "thank the gentleman" for «să-i mulțumim
+    Domnului» (4 lines in three weeks to 2026-12-27): a bare capital «Domnul / Domnului» is the Lord."""
+    if not _GENTLEMAN.search(out) or _DOMNUL_MAN.search(src) or not re.search(r"\bDomnul(?:ui)?\b", src) \
+            or re.search(r"\b[Dd]omn(?:i|ii|ilor|ule)\b", src):
+        return out
+
+    def sub(m):
+        the = "The" if m.group(0)[:1].isupper() else "the"
+        return f"{the} Lord" + ("'s" if m.group(2) else "")
+    return _GENTLEMAN.sub(sub, out)
+
+
 def lord_sir(out: str, src: str) -> str:
     """"I pray, sir" where the Romanian prays to the Lord (idea 11)."""
     if re.search(r"\bdomnule\b", src, re.I) or not re.search(r"\bDomnul(?:ui)?\b", src):
@@ -673,7 +701,16 @@ _INVITES = re.compile(r"(?:\b(?:dar|da|și|oare)\b[\s,]+(?:n-a(?:i|ți)\s+vrea|n
 _NUI_ASA = re.compile(r"\bnu-i a[șs]a\s+c[ăa]\b|\bnu\s+e(?:ste)?\s+a[șs]a\s+c[ăa]\b", re.I)
 
 
-def notes(text: str, lang: str) -> list[str]:
+_NATIVITY = re.compile(r"\b(?:Betleem\w*|iesle\w*|ciobani\w*|magi\w*|turm\w*|oștir\w*\s+cerească|Crăciun\w*|colind\w*|staul\w*|"
+                       r"prunc\w*|naștere\w*|îngeri\w*|îngerul|vestea\s+bun\w*)\b", re.I)
+_SHEPHERDS = re.compile(r"\bpăstori(?:i|lor)?\b", re.I)
+_EMANUEL = re.compile(r"\bEmm?anuel\b(?=.*\b(?:Hristos|Dumnezeu|Isus|tălm[ăa]cit)\b)|\b(?:Hristos|Isus|Dumnezeu|numele)\b.*\bEmm?anuel\b", re.S)
+_USE_IT = re.compile(r"\b(?:cer\w*|dă-n\w*|dea|darul?|bani\w*|timpul?|lucr\w*)\b.*\bsă-l\s+folosi\w*", re.I | re.S)
+_ASKS_PRAYER = re.compile(r"\bse\s+roag[ăe]\b", re.I)
+_PRAY_EN = re.compile(r"\b(?:pray|prayer|praying|prays|prayed|prayers|ask|asks|asking|asked|plead\w*|beg\w*|interced\w*|implor\w*|beseech\w*)\b", re.I)
+
+
+def notes(text: str, lang: str, prev: str = "") -> list[str]:
     """Short warnings that go into the translator's prompt for this piece (RO→EN): Gemma read a
     bare "mai" as "nu mai" (no longer) twice on 2026-10-25, and "nu-i așa că …?" as a negation."""
     if lang != "ro":
@@ -702,6 +739,12 @@ def notes(text: str, lang: str) -> list[str]:
     if _WE_HAVE_HIM.search(t):
         out.append("«nu avem un …» is rhetorical here: the sentence names Christ, so we have Him. Write \"we have a "
                    "…\", never \"we do not have\".")
+    if _SHEPHERDS.search(t) and _NATIVITY.search(f"{prev} {t}"):
+        out.append("«păstorii» here are the shepherds of the Christmas story, never pastors.")
+    if _EMANUEL.search(t):
+        out.append("«Emanuel» here is the title of Christ: Immanuel.")
+    if _USE_IT.search(t):
+        out.append("«să-l folosim» is about the thing asked for or given: use it, never use Him.")
     if _NUI_ASA.search(t):
         out.append("«nu-i așa că …?» means «isn't it true that …?»: keep it a question, it is not a "
                    "negation.")
@@ -750,6 +793,8 @@ def _note(issues: dict, src: str, lang: str) -> str:
     if issues.get("god"):
         parts.append("The source does not name God: do not add God, the Lord, Jesus or Christ; translate only "
                      "the words that are there.")
+    if issues.get("pray"):
+        parts.append("«se roagă / să se roage» means to pray: the English must say pray.")
     if issues.get("names"):
         parts.append("The source names no one (" + ", ".join(issues["names"]) + " is not in it): «fratele» "
                      "alone is \"the brother\", «sora» alone \"the sister\". Do not add a name.")
