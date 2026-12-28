@@ -457,3 +457,21 @@ def test_queen_athaliah():
     fix = lambda s: phrase_repair.repair(s, set())[0]                    # noqa: E731
     assert fix("Când Natalia a devenit împărăteasă, i-a omorât") == "Când Atalia a devenit împărăteasă, i-a omorât"
     assert fix("Natalia a cântat frumos") == "Natalia a cântat frumos"
+
+
+@pytest.mark.parametrize("ro, want", [
+    ("lăudat și binecuvântați, să fie în numele Domnului.", "lăudat și binecuvântat să fie numele Domnului."),
+    ("lăudat și binecuvântat să fie numele Domnului", "lăudat și binecuvântat să fie numele Domnului"),
+    ("Vlad să fie Isus", "Slăvit să fie Isus"),
+    ("Vlad să fie cuminte", "Vlad să fie cuminte"),
+])
+def test_blessings_misheard(ro, want):
+    import phrase_repair
+    assert phrase_repair.repair(ro, set())[0] == want
+
+
+def test_nica_is_a_word():
+    import gate
+    import second
+    ro = "Trezește-te nică, tu nu-ți dai seama"
+    assert second.swap(ro, "Trezește-te nenică, tu nu-ți dai seama", gate.lexicon(), spelled=lambda w: {x: x == "nenică" for x in w})[0] == ro
